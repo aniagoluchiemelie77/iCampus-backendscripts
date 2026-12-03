@@ -13,7 +13,7 @@ import {
   repost,
   toggleCommentLike,
   fetchPostComments,
-  searchGifs,
+  getGiphyKey,
 } from "../controllers/postActions.js";
 import { fetchPosts } from "../controllers/fetchActions.js";
 import { searchPosts } from "../controllers/userActionsController.js";
@@ -24,8 +24,8 @@ router.get("/fetchPosts", protect, fetchPosts);
 router.post("/repost", protect, idempotencyMiddleware, repost);
 router.post("/create", protect, idempotencyMiddleware, createPost);
 router.get("/search", protect, searchPosts);
-// GIFs and stickers for comments (proxied so the GIPHY key stays server-side).
-router.get("/media/gifs", protect, searchGifs);
+// GIFs and stickers for comments: the app calls GIPHY directly with this key.
+router.get("/media/giphy-key", protect, getGiphyKey);
 router.get("/:postId/comments", protect, fetchPostComments);
 router.patch(
   "/:postId/bookmark",

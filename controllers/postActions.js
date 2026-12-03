@@ -1893,53 +1893,20 @@ export const fetchPostComments = async (req, res) => {
     return res.status(500).json({ success: false, message: "Could not load comments." });
   }
 };
-export const searchGifs = async (req, res) => {
-  const key = process.env.GIPHY_API_KEY;
-  if (!key) {
-    return res.status(200).json({ success: true, enabled: false, results: [] });
+/**
+ * Gives the app the GIPHY key for its platform. The app calls GIPHY itself:
+ * GIPHY forbids proxying requests and wants a separate key per platform.
+ */
+export const getGiphyKey = (req, res) => {
+  const keys = {
+    android: process.env.GIPHY_API_KEY_ANDROID,
+    ios: process.env.GIPHY_API_KEY_IOS,
+    web: process.env.GIPHY_API_KEY_WEB,
+  };
+  const { platform } = req.query;
+  if (typeof platform !== "string" || !Object.hasOwn(keys, platform)) {
+    return res.status(400).json({ success: false, message: "Unknown platform." });
   }
-  try {
-    const kind = req.query.type === "stickers" ? "stickers" : "gifs";
-    const q = String(req.query.q || "").trim().slice(0, 50);
-    const limit = Math.min(Math.max(parseInt(req.query.limit) || 24, 1), 50);
-    const offset = Math.max(parseInt(req.query.offset) || 0, 0);
-    const params = new URLSearchParams({
-      api_key: key,
-      limit: String(limit),
-      offset: String(offset),
-      rating: "pg-13",
-      ...(q ? { q } : {}),
-    });
-    const endpoint = `https://api.giphy.com/v1/${kind}/${q ? "search" : "trending"}?${params}`;
-    const response = await fetch(endpoint);
-    if (!response.ok) throw new Error(`GIPHY responded ${response.status}`);
-    const body = await response.json();
-    const results = (body.data || [])
-      .map((item) => {
-        const full = item.images?.fixed_width || item.images?.original;
-        const small =
-          item.images?.fixed_width_small || item.images?.fixed_width_downsampled || full;
-        return full?.url
-          ? {
-              id: item.id,
-              url: full.url,
-              previewUrl: small?.url || full.url,
-              width: Number(full.width) || null,
-              height: Number(full.height) || null,
-              title: item.title || "",
-            }
-          : null;
-      })
-      .filter(Boolean);
-    const total = body.pagination?.total_count ?? 0;
-    res.status(200).json({
-      success: true,
-      enabled: true,
-      results,
-      nextOffset: offset + results.length < total ? offset + results.length : null,
-    });
-  } catch (err) {
-    console.error("GIF search error:", err.message);
-    res.status(502).json({ success: false, enabled: true, results: [], message: "GIF search is unavailable right now." });
-  }
+  const key = keys[platform]?.trim() || null;
+  return res.status(200).json({ success: true, enabled: !!key, key });
 };
