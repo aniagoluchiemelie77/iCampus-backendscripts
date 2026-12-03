@@ -1,4 +1,4 @@
-import { currentLectureStatus, isLectureOngoing } from "../utils/lectureTime.js";
+import { currentLectureStatus, isLectureOngoing, shouldCompleteLecture } from "../utils/lectureTime.js";
 
 const lecture = {
   status: "ongoing",
@@ -34,4 +34,15 @@ test("an out-of-date ongoing status is corrected", () => {
   expect(currentLectureStatus(lecture, after)).toBe("completed");
   expect(currentLectureStatus(lecture, before)).toBe("scheduled");
   expect(currentLectureStatus({ ...lecture, status: "cancelled" }, after)).toBe("cancelled");
+});
+
+test("a started physical class is completed once its end time passes", () => {
+  const physical = { ...lecture, lectureType: "Physical" };
+  expect(shouldCompleteLecture(physical, during)).toBe(false);
+  expect(shouldCompleteLecture(physical, after)).toBe(true);
+  expect(shouldCompleteLecture({ ...physical, lectureType: "Online" }, after)).toBe(false);
+  expect(shouldCompleteLecture({ ...physical, status: "scheduled" }, after)).toBe(false);
+  const open = { ...physical, attendanceOpen: true };
+  expect(shouldCompleteLecture(open, after)).toBe(false);
+  expect(shouldCompleteLecture(open, new Date("2026-12-04T09:00:00Z"))).toBe(true);
 });

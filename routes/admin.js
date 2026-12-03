@@ -36,6 +36,7 @@ import {
   sendSupportMessage,
 } from "../controllers/adminActions.js";
 import {
+  getSchoolOngoing,
   getSchoolSection,
   getSchoolReps,
   createSchoolRep,
@@ -227,6 +228,7 @@ router.post(
 );
 
 // School administrators (A-level institution reps, B-level department reps).
+router.get("/school/ongoing", protect, verifyAdmin, getSchoolOngoing);
 router.get("/school/sections/:section", protect, verifyAdmin, getSchoolSection);
 router.get("/school/reps", protect, verifyAdmin, getSchoolReps);
 router.post(

@@ -13,6 +13,7 @@ import {
   updateStudentInfo,
 } from "./cron/checkForAlumnisCron.js";
 import { lectureReminderCron } from "./cron/lectureReminderCron.js";
+import { completeLecturesCron } from "./cron/completeLecturesCron.js";
 import { assessmentReminderCron } from "./cron/assessmentReminderCron.js";
 import { socialMediaSnapshotCron } from "./cron/socialMediaCron.js";
 import {
@@ -44,6 +45,7 @@ flagSuspiciousAccounts();
 updateStudentInfo();
 updateLecturerInfo();
 lectureReminderCron();
+completeLecturesCron();
 assessmentReminderCron();
 socialMediaSnapshotCron();
 monitorSubscriptions();

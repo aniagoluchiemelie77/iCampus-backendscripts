@@ -159,7 +159,8 @@ export const registerAttendanceHandlers = (io, socket) => {
           attendanceOpen: true,
           // Physical lectures used to stay "scheduled", so students never saw
           // them as ongoing and had no way into the scanner.
-          ...(["scheduled", "postponed"].includes(lecture.status) && {
+          // "completed" too: late attendance is allowed after the class ends.
+          ...(["scheduled", "postponed", "completed"].includes(lecture.status) && {
             status: "ongoing",
           }),
           updatedAt: new Date(),

@@ -106,6 +106,18 @@ export const isLectureOngoing = (lecture, now = new Date()) => {
   return !!start && !!end && start <= now && now < end;
 };
 
+/**
+ * A physical class that was started and whose end time has passed. One with
+ * attendance still open is left alone, unless the session was abandoned.
+ * Online classes are completed when the host ends them, as they may overrun.
+ */
+export const shouldCompleteLecture = (lecture, now = new Date()) => {
+  if (lecture?.status !== "ongoing" || lecture.lectureType === "Online") return false;
+  const end = resolveLectureTime(lecture, "end");
+  if (!end || end > now) return false;
+  return !lecture.attendanceOpen || now - end > DAY_MS / 2;
+};
+
 /** The stored status, with an out-of-date "ongoing" corrected from the clock. */
 export const currentLectureStatus = (lecture, now = new Date()) => {
   const status = lecture?.status || "scheduled";

@@ -25,6 +25,7 @@ import {
   isSchoolAdmin,
   isSchoolAdminA,
   isSchoolAdminB,
+  normalizeLevel,
   normalizeTier,
   resolveSchoolScope,
   SCHOOL_ADMIN_A,
@@ -39,7 +40,7 @@ import { schoolRepInviteTemplate } from "../services/emailTemplates.js";
 import { generateNotificationId } from "../utils/idGenerator.js";
 import { emailExport } from "../utils/exportService.js";
 import { attachmentPayload, parseAttachments } from "../utils/notificationAttachments.js";
-import { resolveLectureTime, toDate } from "../utils/lectureTime.js";
+import { isLectureOngoing, resolveLectureTime, toDate } from "../utils/lectureTime.js";
 import { notifyAdmins } from "../services/adminNotification.js";
 import {
   CalendarError,
@@ -183,6 +184,37 @@ export const getSchoolSection = async (req, res) => {
   } catch (err) {
     console.error("getSchoolSection Error:", err);
     res.status(500).json({ error: "Failed to load this list." });
+  }
+};
+
+/**
+ * Just the ids of the classes in progress. Open dashboards poll this every
+ * minute and only reload the full (much heavier) analytics when it changes.
+ */
+export const getSchoolOngoing = async (req, res) => {
+  const scope = requireSchool(req, res);
+  if (!scope) return;
+  try {
+    const snap = await Lectures.where("status", "==", "ongoing").get();
+    const now = new Date();
+    const ongoing = snap.docs
+      .map((d) => ({ ...d.data(), id: d.id }))
+      .filter((l) => isLectureOngoing(l, now));
+    const courses = await chunked(Course, "courseId", ongoing.map((l) => l.courseId));
+    const inScope = new Set(
+      courses
+        .filter(
+          (c) =>
+            c.schoolCode === scope.schoolCode &&
+            (!scope.department || norm(c.department || "General") === norm(scope.department)) &&
+            (!scope.level || normalizeLevel(c.level) === scope.level),
+        )
+        .map((c) => c.courseId),
+    );
+    res.json({ ids: ongoing.filter((l) => inScope.has(l.courseId)).map((l) => l.id).sort() });
+  } catch (err) {
+    console.error("getSchoolOngoing Error:", err);
+    res.status(500).json({ error: "Failed to check ongoing classes." });
   }
 };
 
