@@ -6,6 +6,7 @@ import {
 } from "../middleware/auth.js";
 import {
   createTicket,
+  getLiveChatSession,
   adminUpdateTicketStatus,
 } from "../controllers/ticketingController.js";
 import { fetchActiveTickets } from "../controllers/fetchActions.js";
@@ -13,6 +14,7 @@ import { fetchActiveTickets } from "../controllers/fetchActions.js";
 const router = express.Router();
 
 router.post("/create-ticket", protect, idempotencyMiddleware, createTicket);
+router.get("/live-chat-session", protect, getLiveChatSession);
 router.patch(
   "/:ticketRefId/status",
   protect,

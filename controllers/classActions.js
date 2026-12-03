@@ -9,6 +9,13 @@ import {
   wallClockToDate,
 } from "../utils/lectureTime.js";
 import {
+  REMINDER_LATE_MINUTES,
+  REMINDER_LEAD_MINUTES,
+  assessmentDeadline,
+  assessmentReminderText,
+  dueAssessmentReminders,
+} from "../utils/assessmentReminders.js";
+import {
   User,
   Exceptions,
   Transactions,
@@ -2664,24 +2671,11 @@ export const handleUpcomingAssessmentRemindersCron = async () => {
   const startTime = Date.now();
   const controllerName = "handleUpcomingAssessmentRemindersCronController";
   const action = "handleUpcomingAssessmentRemindersCron";
-  const leadTimeMinutes = 45;
-  const lateWindowMinutes = 15;
-
-  const resolveDeadline = (assessment) =>
-    toDate(assessment.endTime) || toDate(assessment.dueDate);
-
-  const isInReminderWindow = (kind, target, now) => {
-    const minutesAway = (target.getTime() - now.getTime()) / 60000;
-    return kind === "start"
-      ? minutesAway >= -lateWindowMinutes && minutesAway <= leadTimeMinutes
-      : minutesAway >= 0 && minutesAway <= leadTimeMinutes;
-  };
-
   try {
     const now = new Date();
-    const startWindow = new Date(now.getTime() - lateWindowMinutes * 60000);
+    const startWindow = new Date(now.getTime() - REMINDER_LATE_MINUTES * 60000);
     const reminderDeadline = new Date(
-      now.getTime() + leadTimeMinutes * 60000,
+      now.getTime() + REMINDER_LEAD_MINUTES * 60000,
     );
     // Assessments may store schedule fields as ISO strings or Firestore Timestamps.
     const [
@@ -2724,20 +2718,10 @@ export const handleUpcomingAssessmentRemindersCron = async () => {
 
     for (const assessmentDoc of assessmentDocsById.values()) {
       const assessment = assessmentDoc.data();
-      if (assessment.isPublished !== true) continue;
-
-      const deadline = resolveDeadline(assessment);
-      const reminderTargets = [
-        { kind: "start", target: toDate(assessment.scheduledStart) },
-        { kind: "deadline", target: deadline },
-      ].filter(
-        ({ kind, target }) =>
-          target &&
-          isInReminderWindow(kind, target, now) &&
-          (kind !== "start" || !deadline || deadline >= now),
-      );
-
-      for (const { kind, target } of reminderTargets) {
+      for (const { kind, target } of dueAssessmentReminders(
+        assessment,
+        now,
+      )) {
         const targetIso = target.toISOString();
         const claimedAt = new Date();
         const claimed = await db.runTransaction(async (transaction) => {
@@ -2745,26 +2729,21 @@ export const handleUpcomingAssessmentRemindersCron = async () => {
           if (!freshSnapshot.exists) return false;
 
           const current = freshSnapshot.data();
-          const currentTarget =
-            kind === "start"
-              ? toDate(current.scheduledStart)
-              : resolveDeadline(current);
-          const currentDeadline = resolveDeadline(current);
+          // Re-check: the lecturer may have just moved or unpublished it.
+          const stillDue = dueAssessmentReminders(current, claimedAt).some(
+            (reminder) =>
+              reminder.kind === kind &&
+              reminder.target.getTime() === target.getTime(),
+          );
           const sentForField = `${kind}ReminderSentFor`;
           const claimedAtField = `${kind}ReminderClaimedAt`;
           const existingClaim = toDate(current[claimedAtField]);
 
           if (
-            current.isPublished !== true ||
-            !currentTarget ||
-            currentTarget.getTime() !== target.getTime() ||
-            (kind === "start" &&
-              currentDeadline &&
-              currentDeadline.getTime() < claimedAt.getTime()) ||
+            !stillDue ||
             current[sentForField] === targetIso ||
             (existingClaim &&
-              claimedAt.getTime() - existingClaim.getTime() < 2 * 60000) ||
-            !isInReminderWindow(kind, currentTarget, claimedAt)
+              claimedAt.getTime() - existingClaim.getTime() < 2 * 60000)
           ) {
             return false;
           }
@@ -2830,27 +2809,36 @@ export const handleUpcomingAssessmentRemindersCron = async () => {
               .get(),
           ),
         );
-        const students = studentSnapshots.flatMap((snapshot) =>
-          snapshot.docs.map((studentDoc) => studentDoc.data()),
+        const assessmentId = assessment.id || assessmentDoc.id;
+        // Once it is open, only nudge students who still have to submit.
+        const submittedUids = new Set(
+          kind === "start"
+            ? []
+            : (
+                await TestSubmission.where("testId", "==", assessmentId).get()
+              ).docs.map((submission) => submission.data().studentId),
         );
+        const students = studentSnapshots
+          .flatMap((snapshot) =>
+            snapshot.docs.map((studentDoc) => studentDoc.data()),
+          )
+          .filter((student) => !submittedUids.has(student.uid));
         if (students.length === 0) {
           await finishClaim(true);
           continue;
         }
 
-        const assessmentId = assessment.id || assessmentDoc.id;
-        const minutesAway = Math.max(
-          0,
-          Math.round((target.getTime() - now.getTime()) / 60000),
-        );
         const testTitle = assessment.title || "Assessment";
         const courseLabel =
           course.courseCode || course.courseTitle || "your course";
-        const reminderType = kind === "start" ? "starts" : "closes";
-        const reminderDescription =
-          minutesAway === 0
-            ? `${reminderType} now`
-            : `${reminderType} in ${minutesAway} minutes`;
+        const { title, message } = assessmentReminderText({
+          kind,
+          target,
+          deadline: assessmentDeadline(assessment),
+          now,
+          testTitle,
+          courseLabel,
+        });
 
         const notificationResults = await Promise.all(
           students.map(async (student) => {
@@ -2865,18 +2853,15 @@ export const handleUpcomingAssessmentRemindersCron = async () => {
                 sendEmail: false,
                 category: "classroom",
                 actionType: "ASSESSMENT_REMINDER",
-                title:
-                  kind === "start"
-                    ? "Assessment starting soon"
-                    : "Assessment deadline approaching",
-                message: `"${testTitle}" for ${courseLabel} ${reminderDescription}.`,
+                title,
+                message,
                 payload: {
                   courseId,
                   assessmentId,
                   testTitle,
                   reminderType: kind,
                   scheduledStart: toDate(assessment.scheduledStart)?.toISOString(),
-                  dueDate: resolveDeadline(assessment)?.toISOString(),
+                  dueDate: assessmentDeadline(assessment)?.toISOString(),
                   course: {
                     courseId,
                     courseTitle: course.courseTitle || course.title,

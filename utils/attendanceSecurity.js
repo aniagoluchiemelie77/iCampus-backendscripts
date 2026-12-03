@@ -31,7 +31,7 @@ const IDENTITY_PROOF_TTL_SECONDS = 5 * 60;
 const IDENTITY_PROOF_PURPOSE = "attendance-identity";
 
 const proofSecret = () => {
-  const secret = process.env.ATTENDANCE_PROOF_SECRET || process.env.JWT_SECRET;
+  const secret = process.env.JWT_SECRET;
   if (!secret) throw new Error("ATTENDANCE_PROOF_SECRET (or JWT_SECRET) is not set.");
   return secret;
 };

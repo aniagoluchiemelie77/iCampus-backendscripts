@@ -94,6 +94,26 @@ export const resolveLectureTime = (lecture, which = "start") => {
   return new Date(instant.getTime() + weeks * WEEK_MS);
 };
 
+/**
+ * Whether a class is in progress: it was started (status "ongoing") and `now`
+ * is between its start and end. Status alone isn't enough, because nothing
+ * moves a physical class off "ongoing" when it finishes.
+ */
+export const isLectureOngoing = (lecture, now = new Date()) => {
+  if (lecture?.status !== "ongoing") return false;
+  const start = resolveLectureTime(lecture, "start");
+  const end = resolveLectureTime(lecture, "end");
+  return !!start && !!end && start <= now && now < end;
+};
+
+/** The stored status, with an out-of-date "ongoing" corrected from the clock. */
+export const currentLectureStatus = (lecture, now = new Date()) => {
+  const status = lecture?.status || "scheduled";
+  if (status !== "ongoing" || isLectureOngoing(lecture, now)) return status;
+  const start = resolveLectureTime(lecture, "start");
+  return start && start > now ? "scheduled" : "completed";
+};
+
 /** e.g. "10:00 AM" in the lecture zone. */
 export const formatLectureClock = (date, timeZone = LECTURE_TIMEZONE) =>
   new Intl.DateTimeFormat("en-US", {

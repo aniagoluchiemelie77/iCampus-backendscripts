@@ -1,3 +1,4 @@
+import jwt from "jsonwebtoken";
 import { SupportTicket, User } from "../tableDeclarations.js";
 import { createNotification } from "../services/notification.js";
 import {
@@ -101,6 +102,35 @@ export const createTicket = async (req, res) => {
     );
     return res.status(500).json({ error: "Failed to create ticket" });
   }
+};
+
+/**
+ * What the app needs to open Intercom's Messenger as the signed-in user. The
+ * token is signed here so nobody can open another user's conversations.
+ */
+export const getLiveChatSession = (req, res) => {
+  const appId = process.env.INTERCOM_APP_ID;
+  const secret = process.env.INTERCOM_MESSENGER_SECRET;
+  if (!appId || !secret) {
+    return res
+      .status(503)
+      .json({ message: "Live chat is not configured on the server yet." });
+  }
+  const { uid, email, firstname, lastname, organizationName } = req.user;
+  const name =
+    organizationName || [firstname, lastname].filter(Boolean).join(" ");
+  const userToken = jwt.sign(
+    { user_id: uid, ...(email && { email }), ...(name && { name }) },
+    secret,
+    { algorithm: "HS256", expiresIn: "1h" },
+  );
+  res.set("Cache-Control", "no-store");
+  return res.status(200).json({
+    appId,
+    userToken,
+    // EU and Australian workspaces have their own host.
+    apiBase: process.env.INTERCOM_API_BASE || "https://api-iam.intercom.io",
+  });
 };
 
 export const adminUpdateTicketStatus = async (req, res) => {

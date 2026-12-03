@@ -24,7 +24,14 @@ import {
   OperationalInstitutions,
   SchoolAnnouncements,
 } from "../tableDeclarations.js";
-import { resolveLectureTime, toDate, localDateKey, tzOffsetMinutes } from "./lectureTime.js";
+import {
+  currentLectureStatus,
+  isLectureOngoing,
+  localDateKey,
+  resolveLectureTime,
+  toDate,
+  tzOffsetMinutes,
+} from "./lectureTime.js";
 import {
   normalizeLevel,
   normalizeTier,
@@ -348,26 +355,18 @@ export const buildSchoolAnalytics = async (
       courseCode: course?.courseCode || "",
       courseTitle: course?.courseTitle || "",
       department: course?.department || l.department || "General",
+      level: course?.level || l.level || null,
       lectureType: l.lectureType || "Physical",
       location: l.location || null,
       host: fullName(userById.get(l.hostId)),
-      status: l.status || "scheduled",
+      status: currentLectureStatus(l, now),
       startsAt: startOf(l)?.toISOString() || null,
       endsAt: endOf(l)?.toISOString() || null,
       checkIns: presentByLecture.get(l.id) || 0,
       enrolled: seatsOf(l.courseId),
     };
   };
-  const isOngoing = (l) => {
-    if (["cancelled", "completed", "postponed"].includes(l.status))
-      return false;
-    if (l.status === "ongoing" || l.isLive) return true;
-    const start = startOf(l);
-    const end = endOf(l);
-    return (
-      !!start && !!end && start.getTime() <= nowMs && nowMs < end.getTime()
-    );
-  };
+  const isOngoing = (l) => isLectureOngoing(l, now);
   const todayKey = localDateKey(now);
   // A past session has nothing live; its lectures still count everywhere else.
   const ongoing = isCurrentSession ? lectures.filter(isOngoing) : [];

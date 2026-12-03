@@ -51,6 +51,7 @@ Users join a personal room (their uid) from the handshake. Live classes use `lec
 | Job | Schedule | Purpose |
 | --- | --- | --- |
 | `lectureReminderCron` | every minute | One in-app/push reminder per lecture, `LECTURE_REMINDER_LEAD_MINUTES` before it starts (leased and persisted in a transaction, so failed sends can retry safely) |
+| `assessmentReminderCron` | every minute | Reminds students up to 45 minutes before an assessment opens, when it opens, and before it closes (the last two skip students who have submitted) |
 | `subscriptionsCron` | daily, 00:00 | Expires lapsed subscriptions |
 | `flagSuspiciousAccountsCron` | daily, 00:00 | Flags suspicious sign-in activity |
 | `checkForAlumnisCron` | 1st of every 6th month | Moves graduated students/lecturers |
@@ -131,6 +132,12 @@ TWILIO_CONTENT_SID=
 AGORA_APP_ID=                 # Agora console → project → App ID
 AGORA_APP_CERTIFICATE=        # enable "App Certificate" in the project
 DEEPGRAM_API_KEY=             # live captions
+
+# Live support chat (Intercom). Without these the app falls back to the AI
+# support assistant.
+INTERCOM_APP_ID=              # Intercom → Settings → Channels → Messenger
+INTERCOM_MESSENGER_SECRET=    # Intercom → Messenger → Security (web)
+INTERCOM_API_BASE=            # only for EU/AU workspaces
 
 # Lecture reminders
 LECTURE_TIMEZONE=Africa/Lagos # zone that "HH:mm" lecture times are in
