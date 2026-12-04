@@ -1226,6 +1226,24 @@ export const refreshToken = async (req, res) => {
           t === refreshToken ? activeRefreshToken : t,
         ),
       });
+      // Keep the Linked Devices entry pointing at the live token: removing
+      // the device there works by cancelling this token. A failure here must
+      // not fail the refresh, or the user would be signed out.
+      try {
+        const sessions = await UserSessions.where("userId", "==", userId).get();
+        await Promise.all(
+          sessions.docs
+            .filter((doc) => doc.data().refreshToken === refreshToken)
+            .map((doc) =>
+              doc.ref.update({
+                refreshToken: activeRefreshToken,
+                lastUsed: new Date(),
+              }),
+            ),
+        );
+      } catch (err) {
+        console.error("Session token update failed:", err.message);
+      }
     }
 
     // Tokens carry role "user" (not "users"); the old check never matched,

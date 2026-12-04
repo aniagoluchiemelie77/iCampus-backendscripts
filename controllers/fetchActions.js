@@ -864,7 +864,9 @@ export const fetchUserSessions = async (req, res) => {
     const sessions = sessionsSnapshot.docs.map((doc) => {
       const data = doc.data();
       return {
-        deviceId: data.deviceId,
+        // Always present, unlike deviceId, so any session can be removed.
+        sessionId: doc.id,
+        deviceId: data.deviceId || "",
         deviceName: data.deviceName || "",
         deviceType: data.deviceType || "",
         ipAddress: data.ipAddress || "",

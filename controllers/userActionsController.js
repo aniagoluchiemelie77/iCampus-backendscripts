@@ -21,6 +21,7 @@ import {
   DropOffStation,
   PostReposters,
   Comments,
+  UserSessions,
 } from "../tableDeclarations.js";
 import {
   notificationGroupKey,
@@ -45,6 +46,7 @@ import { notifyAdmins } from "../services/adminNotification.js";
 import { getPriorityReposter } from "../utils/reposterPriorityChecker.js";
 import { logControllerPerformance } from "../utils/eventLogger.js";
 import { prepareLectureData } from "../utils/onlineClassLinkGenerator.js";
+import { FieldValue } from "firebase-admin/firestore";
 import { db } from "../config/firebaseAdmin.js";
 import { embedPostWithAuthorDetails } from "../utils/reposterPriorityChecker.js";
 import { prepareChatHistory } from "../utils/chatFormatter.js";
@@ -710,7 +712,7 @@ export const revokeLoggedInDeviceSession = async (req, res) => {
   const controllerName = "revokeLoggedInDeviceController";
   const action = "revokeLoggedInDevice";
   const userId = req.user?.uid || req.user?.id;
-  const { deviceIdToRevoke, fcmToken } = req.body || {};
+  const { sessionId, deviceIdToRevoke, fcmToken } = req.body || {};
 
   if (!userId) {
     setImmediate(() => {
@@ -727,7 +729,7 @@ export const revokeLoggedInDeviceSession = async (req, res) => {
       .json({ success: false, error: "Unauthorized user context." });
   }
 
-  if (!deviceIdToRevoke) {
+  if (!sessionId && !deviceIdToRevoke) {
     setImmediate(() => {
       logControllerPerformance(
         controllerName,
@@ -767,37 +769,49 @@ export const revokeLoggedInDeviceSession = async (req, res) => {
       await userDoc.ref.update({ fcmToken: null, updatedAt: new Date() });
     }
 
-    const sessions = user.sessions || [];
-    const originalLength = sessions.length;
-
-    const updatedSessions = sessions.filter(
-      (s) => s.deviceId !== deviceIdToRevoke,
+    const sessionsSnapshot = await UserSessions.where(
+      "userId",
+      "==",
+      userId,
+    ).get();
+    const revoked = sessionsSnapshot.docs.filter((doc) =>
+      sessionId
+        ? doc.id === sessionId
+        : doc.data().deviceId === deviceIdToRevoke,
     );
 
-    if (updatedSessions.length === originalLength) {
-      const cause = "Session not found";
-      setImmediate(() => {
-        logControllerPerformance(
-          controllerName,
-          action,
-          startTime,
-          "error",
-          cause,
-        );
+    // Cancel the refresh tokens first: that is what signs the device out.
+    // Admin-console sessions are listed here too, but their tokens live on
+    // the admin record.
+    const tokens = revoked.map((doc) => doc.data().refreshToken).filter(Boolean);
+    const isAdminToken = (token) => jwt.decode(token)?.role === "admin";
+    const userTokens = tokens.filter((token) => !isAdminToken(token));
+    const adminTokens = tokens.filter(isAdminToken);
+    if (userTokens.length > 0) {
+      await userDoc.ref.update({
+        refreshTokens: FieldValue.arrayRemove(...userTokens),
+        updatedAt: new Date(),
       });
-      return res
-        .status(404)
-        .json({ success: false, error: "Session not found" });
+    }
+    if (adminTokens.length > 0) {
+      const adminDoc = await Admin.doc(userId).get();
+      if (adminDoc.exists) {
+        await adminDoc.ref.update({
+          refreshTokens: FieldValue.arrayRemove(...adminTokens),
+        });
+      }
+    }
+    await Promise.all(revoked.map((doc) => doc.ref.delete()));
+
+    // Only for removals from Linked Devices (which send a sessionId): a normal
+    // logout also lands here and must not raise a security alert.
+    if (sessionId && revoked.length > 0) {
+      addFlag(userId, "SESSION_REVOKED").catch((err) =>
+        console.error("Session revoke flag error:", err),
+      );
     }
 
-    await Promise.all([
-      addFlag(userId, "SESSION_REVOKED"),
-      userDoc.ref.update({
-        sessions: updatedSessions,
-        updatedAt: new Date(),
-      }),
-    ]);
-
+    // No match means the session is already gone, which is what was asked for.
     res
       .status(200)
       .json({ success: true, message: "Device logged out successfully" });
