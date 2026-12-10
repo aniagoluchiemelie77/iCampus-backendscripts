@@ -412,6 +412,7 @@ export const createAssessment = async (req, res) => {
   const controllerName = "createAssessmentController";
   const action = "createAssessment";
   try {
+    console.log("Create Assessment Action Ongoing...");
     const { courseId } = req.params;
     const {
       id,
@@ -453,14 +454,18 @@ export const createAssessment = async (req, res) => {
     if (!(await checkContentAuthorization(requesterUid, course))) {
       return res
         .status(403)
-        .json({ message: "Only this course's lecturers can manage its assessments." });
+        .json({
+          message: "Only this course's lecturers can manage its assessments.",
+        });
     }
 
     // The lecturer must supply a valid answer key for every question before
     // students can sit the test (the app checks too; this can't be skipped).
     if (isPublished) {
       if (!Array.isArray(questions) || questions.length === 0) {
-        return res.status(400).json({ message: "Add at least one question before publishing." });
+        return res
+          .status(400)
+          .json({ message: "Add at least one question before publishing." });
       }
       const badIndex = questions.findIndex((q) => questionProblem(q));
       if (badIndex >= 0) {
@@ -487,7 +492,9 @@ export const createAssessment = async (req, res) => {
 
     if (existingAssessment && existingAssessment.courseId !== courseId) {
       // An id from another course must not let a lecturer overwrite it.
-      return res.status(403).json({ message: "This assessment belongs to another course." });
+      return res
+        .status(403)
+        .json({ message: "This assessment belongs to another course." });
     }
 
     if (existingAssessment) {
@@ -1066,7 +1073,7 @@ export const deleteCourseContent = async (req, res) => {
   const action = "deleteCourseContent";
   try {
     const { courseId } = req.params;
-    const { index, lectureId } = req.body;
+    const { index, lectureId } = req.body ?? {};
     const requesterUid = req.user?.uid || req.user?.id;
 
     if (typeof index !== "number") {
@@ -1512,7 +1519,9 @@ export const submitAssessment = async (req, res) => {
     // Grade from the stored answer key. Any score or isCorrect the app sends
     // is ignored. Done before the transaction: AI grading is slow and
     // transactions may retry.
-    const storedTestQuery = await Assessment.where("id", "==", testId).limit(1).get();
+    const storedTestQuery = await Assessment.where("id", "==", testId)
+      .limit(1)
+      .get();
     if (storedTestQuery.empty) {
       return res.status(404).json({ message: "Assessment not found." });
     }
@@ -1550,15 +1559,18 @@ export const submitAssessment = async (req, res) => {
       // frame needs a lecturer's review (the score stands until they decide).
       const randomMismatches = Number(proctoringData?.identityMismatches) || 0;
       const multipleFaceCount = Number(proctoringData?.multipleFaceCount) || 0;
-      const needsIdentityReview = randomMismatches >= 2 || multipleFaceCount >= 1;
+      const needsIdentityReview =
+        randomMismatches >= 2 || multipleFaceCount >= 1;
       const isFlagged = isImpersonator || isTabFlagged || needsIdentityReview;
       const flagReasons = [
         isImpersonator && "Final identity check failed",
         isTabFlagged && "Left the test 3 or more times",
-        randomMismatches >= 2 && `${randomMismatches} random identity checks did not match`,
+        randomMismatches >= 2 &&
+          `${randomMismatches} random identity checks did not match`,
         multipleFaceCount >= 1 && "Another person appeared on camera",
       ].filter(Boolean);
-      const clip = (list, max) => (Array.isArray(list) ? list.slice(0, max) : []);
+      const clip = (list, max) =>
+        Array.isArray(list) ? list.slice(0, max) : [];
       let verificationStatus = "Verified";
 
       if (isImpersonator) {
@@ -1665,8 +1677,9 @@ export const submitAssessment = async (req, res) => {
         total: grading.total,
         correct: isImpersonator ? 0 : grading.correct,
         answersRevealed: revealAnswers,
-        answers: grading.gradedAnswers.map(({ correctAnswer, aiScore, ...a }) =>
-          revealAnswers ? { ...a, correctAnswer } : a,
+        answers: grading.gradedAnswers.map(
+          ({ correctAnswer, aiScore, ...a }) =>
+            revealAnswers ? { ...a, correctAnswer } : a,
         ),
       },
     });
@@ -1736,8 +1749,14 @@ export const editLectures = async (req, res) => {
     // The app sends `{ payload: {...} }`; older callers send the fields flat.
     // Reading only req.body made every edit a silent "No updates detected".
     const body = req.body?.payload ?? req.body ?? {};
-    const { newDate, newStartTime, newStartAt, topicName, lectureType, location } =
-      body;
+    const {
+      newDate,
+      newStartTime,
+      newStartAt,
+      topicName,
+      lectureType,
+      location,
+    } = body;
     const requesterUid = req.user?.uid || req.user?.id;
     const [lectureQuery, courseQuery] = await Promise.all([
       Lectures.where("id", "==", lectureId).limit(1).get(),
@@ -1810,10 +1829,12 @@ export const editLectures = async (req, res) => {
     const isScheduleChanged =
       !!requestedStart &&
       (!originalStart ||
-        Math.abs(requestedStart.getTime() - originalStart.getTime()) > 30 * 1000);
+        Math.abs(requestedStart.getTime() - originalStart.getTime()) >
+          30 * 1000);
     const isDateChanged =
       isScheduleChanged &&
-      (!originalStart || localDateKey(requestedStart) !== localDateKey(originalStart));
+      (!originalStart ||
+        localDateKey(requestedStart) !== localDateKey(originalStart));
     const isTimeChanged = isScheduleChanged && !isDateChanged;
 
     if (isDateChanged || isTimeChanged) {
@@ -1858,7 +1879,7 @@ export const editLectures = async (req, res) => {
       lectureType: resolvedLectureType,
       location:
         resolvedLectureType === "Physical"
-          ? location ?? originalLecture.location ?? null
+          ? (location ?? originalLecture.location ?? null)
           : null,
       status: updatedStatus,
       updatedAt: new Date(),
@@ -2016,14 +2037,19 @@ export const submitOnlineClassAttendance = async (req, res) => {
     // The lecture's own course, never the client's value: some callers sent
     // the populated course object, which the gradebook could never match.
     const lectureCourseId =
-      typeof lecture.courseId === "string" ? lecture.courseId : String(courseId);
+      typeof lecture.courseId === "string"
+        ? lecture.courseId
+        : String(courseId);
     const gracePeriod = 60 * 60 * 1000;
     const currentTime = new Date();
     // resolveLectureTime handles repeat-week copies and "HH:mm" times; the raw
     // `endTime` is week 1's for every repeat, which closed later weeks early.
     const lectureEnd =
-      resolveLectureTime(lecture, "end") || resolveLectureTime(lecture, "start");
-    const expiryTime = lectureEnd ? lectureEnd.getTime() + gracePeriod : Infinity;
+      resolveLectureTime(lecture, "end") ||
+      resolveLectureTime(lecture, "start");
+    const expiryTime = lectureEnd
+      ? lectureEnd.getTime() + gracePeriod
+      : Infinity;
 
     if (currentTime.getTime() > expiryTime) {
       setImmediate(() =>
@@ -2166,9 +2192,17 @@ export const createCourseAssignment = async (req, res) => {
   const action = "createCourseAssignment";
 
   try {
+    console.log("Create Assignment Action Ongoing...");
     const { courseId } = req.params;
-    const { title, description, dueDate, submissionMethod, lectureId } =
-      req.body;
+    const {
+      title,
+      description,
+      dueDate,
+      submissionMethod,
+      submissionInfo,
+      fileUrl,
+      lectureId,
+    } = req.body ?? {};
     const requesterUid = req.user?.uid || req.user?.id;
 
     const courseQuery = await Course.where("courseId", "==", courseId)
@@ -2217,7 +2251,10 @@ export const createCourseAssignment = async (req, res) => {
       submissionMethod,
       lectureId,
       courseId,
-      fileUrl: req.file ? req.file.path : null,
+      submissionInfo:
+        typeof submissionInfo === "string" ? submissionInfo.trim() : "",
+      fileUrl:
+        typeof fileUrl === "string" && fileUrl.trim() ? fileUrl.trim() : null,
       submissions: [],
     };
 
@@ -2299,6 +2336,7 @@ export const uploadCourseDetailsManually = async (req, res) => {
   const controllerName = "uploadCourseDetailsManuallyController";
   const action = "uploadCourseDetailsManually";
   try {
+    console.log("Upload Courses Manually Ongoing.");
     const { courseTitle, courseCode, credits, semester, session } = req.body;
     const uid = req.user?.uid || req.user?.id;
     const usertype = req.user?.usertype;
@@ -2450,9 +2488,7 @@ export const handleUpcomingLectureRemindersCron = async () => {
     const dateKeys = [-1, 0, 1].map((offset) =>
       new Date(now.getTime() + offset * 86400000).toISOString().slice(0, 10),
     );
-    const reminderDeadline = new Date(
-      now.getTime() + leadTimeMinutes * 60000,
-    );
+    const reminderDeadline = new Date(now.getTime() + leadTimeMinutes * 60000);
     const [datedLectures, timedLectures] = await Promise.all([
       Lectures.where("date", "in", dateKeys).get(),
       Lectures.where("startAt", ">=", now)
@@ -2543,7 +2579,9 @@ export const handleUpcomingLectureRemindersCron = async () => {
       // Students plus the lecturer hosting it.
       const studentUids = [
         ...new Set(
-          [...(courseData.studentsEnrolled || []), lecture.hostId].filter(Boolean),
+          [...(courseData.studentsEnrolled || []), lecture.hostId].filter(
+            Boolean,
+          ),
         ),
       ];
 
@@ -2556,7 +2594,9 @@ export const handleUpcomingLectureRemindersCron = async () => {
       }
       const minutesLeft = Math.max(0, Math.round(minutesAway));
       const startMessage =
-        minutesLeft === 0 ? "is starting now" : `starts in ${minutesLeft} minutes`;
+        minutesLeft === 0
+          ? "is starting now"
+          : `starts in ${minutesLeft} minutes`;
       const clock = formatLectureClock(startsAt);
       const where =
         lecture.lectureType === "Physical"
@@ -2686,25 +2726,25 @@ export const handleUpcomingAssessmentRemindersCron = async () => {
       stringEndAssessments,
       timestampEndAssessments,
     ] = await Promise.all([
-        Assessment.where("scheduledStart", ">=", startWindow.toISOString())
-          .where("scheduledStart", "<=", reminderDeadline.toISOString())
-          .get(),
-        Assessment.where("scheduledStart", ">=", startWindow)
-          .where("scheduledStart", "<=", reminderDeadline)
-          .get(),
-        Assessment.where("dueDate", ">=", now.toISOString())
-          .where("dueDate", "<=", reminderDeadline.toISOString())
-          .get(),
-        Assessment.where("dueDate", ">=", now)
-          .where("dueDate", "<=", reminderDeadline)
-          .get(),
-        Assessment.where("endTime", ">=", now.toISOString())
-          .where("endTime", "<=", reminderDeadline.toISOString())
-          .get(),
-        Assessment.where("endTime", ">=", now)
-          .where("endTime", "<=", reminderDeadline)
-          .get(),
-      ]);
+      Assessment.where("scheduledStart", ">=", startWindow.toISOString())
+        .where("scheduledStart", "<=", reminderDeadline.toISOString())
+        .get(),
+      Assessment.where("scheduledStart", ">=", startWindow)
+        .where("scheduledStart", "<=", reminderDeadline)
+        .get(),
+      Assessment.where("dueDate", ">=", now.toISOString())
+        .where("dueDate", "<=", reminderDeadline.toISOString())
+        .get(),
+      Assessment.where("dueDate", ">=", now)
+        .where("dueDate", "<=", reminderDeadline)
+        .get(),
+      Assessment.where("endTime", ">=", now.toISOString())
+        .where("endTime", "<=", reminderDeadline.toISOString())
+        .get(),
+      Assessment.where("endTime", ">=", now)
+        .where("endTime", "<=", reminderDeadline)
+        .get(),
+    ]);
 
     const assessmentDocsById = new Map();
     [
@@ -2718,10 +2758,7 @@ export const handleUpcomingAssessmentRemindersCron = async () => {
 
     for (const assessmentDoc of assessmentDocsById.values()) {
       const assessment = assessmentDoc.data();
-      for (const { kind, target } of dueAssessmentReminders(
-        assessment,
-        now,
-      )) {
+      for (const { kind, target } of dueAssessmentReminders(assessment, now)) {
         const targetIso = target.toISOString();
         const claimedAt = new Date();
         const claimed = await db.runTransaction(async (transaction) => {
@@ -2860,7 +2897,9 @@ export const handleUpcomingAssessmentRemindersCron = async () => {
                   assessmentId,
                   testTitle,
                   reminderType: kind,
-                  scheduledStart: toDate(assessment.scheduledStart)?.toISOString(),
+                  scheduledStart: toDate(
+                    assessment.scheduledStart,
+                  )?.toISOString(),
                   dueDate: assessmentDeadline(assessment)?.toISOString(),
                   course: {
                     courseId,
@@ -2948,7 +2987,10 @@ export const getCourseGradebook = async (req, res) => {
     if (!(courseData.lecturerIds || []).includes(requesterUid)) {
       return res
         .status(403)
-        .json({ success: false, message: "Only this course's lecturers can view its gradebook." });
+        .json({
+          success: false,
+          message: "Only this course's lecturers can view its gradebook.",
+        });
     }
     const studentsEnrolled = courseData.studentsEnrolled || [];
     const emptySummary = {
@@ -2962,7 +3004,9 @@ export const getCourseGradebook = async (req, res) => {
       setImmediate(() =>
         logControllerPerformance(controllerName, action, startTime, "success"),
       );
-      return res.status(200).json({ success: true, data: [], summary: emptySummary });
+      return res
+        .status(200)
+        .json({ success: true, data: [], summary: emptySummary });
     }
 
     const batchSize = 30;
@@ -3007,17 +3051,25 @@ export const getCourseGradebook = async (req, res) => {
     const subPromises = [];
     for (let i = 0; i < testIds.length; i += batchSize) {
       subPromises.push(
-        TestSubmission.where("testId", "in", testIds.slice(i, i + batchSize)).get(),
+        TestSubmission.where(
+          "testId",
+          "in",
+          testIds.slice(i, i + batchSize),
+        ).get(),
       );
     }
 
-    const [userSnapshots, attendanceSnapshot, subSnapshots, exceptionsSnapshot] =
-      await Promise.all([
-        Promise.all(userPromises),
-        Attendance.where("courseId", "==", courseId).get(),
-        Promise.all(subPromises),
-        Exceptions.where("courseId", "==", courseId).get(),
-      ]);
+    const [
+      userSnapshots,
+      attendanceSnapshot,
+      subSnapshots,
+      exceptionsSnapshot,
+    ] = await Promise.all([
+      Promise.all(userPromises),
+      Attendance.where("courseId", "==", courseId).get(),
+      Promise.all(subPromises),
+      Exceptions.where("courseId", "==", courseId).get(),
+    ]);
 
     const studentsMap = new Map();
     userSnapshots.forEach((snap) =>
@@ -3068,13 +3120,17 @@ export const getCourseGradebook = async (req, res) => {
       );
       const excusedLectures = new Set(
         exceptions
-          .filter((e) => e.status === "approved" && !presentLectures.has(e.lectureId))
+          .filter(
+            (e) => e.status === "approved" && !presentLectures.has(e.lectureId),
+          )
           .map((e) => e.lectureId),
       );
       const presentCount = presentLectures.size;
       const excusedCount = excusedLectures.size;
       const attendancePct = lecturesHeld
-        ? round1(Math.min(100, ((presentCount + excusedCount) / lecturesHeld) * 100))
+        ? round1(
+            Math.min(100, ((presentCount + excusedCount) / lecturesHeld) * 100),
+          )
         : null;
 
       // One submission per test (the server enforces this); flagged
@@ -3214,16 +3270,17 @@ export const compareStudentFacesWithGemini = async (req, res) => {
     mark("ref", refStart);
 
     const aiStart = Date.now();
-    const { result: validationResult, model, attempts } = await compareFaces(
-      ai,
-      [
-        FACE_COMPARISON_INSTRUCTIONS,
-        { inlineData: { data: selfieData, mimeType: "image/jpeg" } },
-        {
-          inlineData: { data: reference.data, mimeType: reference.mimeType },
-        },
-      ],
-    );
+    const {
+      result: validationResult,
+      model,
+      attempts,
+    } = await compareFaces(ai, [
+      FACE_COMPARISON_INSTRUCTIONS,
+      { inlineData: { data: selfieData, mimeType: "image/jpeg" } },
+      {
+        inlineData: { data: reference.data, mimeType: reference.mimeType },
+      },
+    ]);
     mark("ai", aiStart);
     setServerTiming();
     logTimings(validationResult.verified ? "verified" : "mismatch", {
@@ -3322,7 +3379,11 @@ const normalizeSemester = (value) => {
 // "2024-2025", "2024 / 2025" -> "2024/2025".
 const normalizeSession = (value) => {
   const match = String(value || "").match(/(\d{4})\D+(\d{4})/);
-  return match ? `${match[1]}/${match[2]}` : value ? String(value).trim() : null;
+  return match
+    ? `${match[1]}/${match[2]}`
+    : value
+      ? String(value).trim()
+      : null;
 };
 const normalizeExtractedCourses = (rawCourses, fallback = {}) => {
   if (!Array.isArray(rawCourses)) return [];
@@ -3524,121 +3585,123 @@ export const uploadCourseDetails = async (req, res) => {
       departmentInfo?.schoolName ||
       null;
 
-    const processedCourseIds = await Promise.all(courses.map(async (courseData) => {
-      // Match the same course code in the same term (and school, when known).
-      // The old title-prefix match ("Physics" also matched "Physics II") and
-      // ignored school and session, and `Courses` was never defined.
-      const sameCodeQuery = await Course.where(
-        "courseCode",
-        "==",
-        courseData.courseCode,
-      ).get();
-      const existingDoc = sameCodeQuery.docs.find((doc) => {
-        const d = doc.data();
-        return (
-          d.session === courseData.session &&
-          d.semester === courseData.semester &&
-          (!schoolName || !d.schoolName || d.schoolName === schoolName)
-        );
-      });
+    const processedCourseIds = await Promise.all(
+      courses.map(async (courseData) => {
+        // Match the same course code in the same term (and school, when known).
+        // The old title-prefix match ("Physics" also matched "Physics II") and
+        // ignored school and session, and `Courses` was never defined.
+        const sameCodeQuery = await Course.where(
+          "courseCode",
+          "==",
+          courseData.courseCode,
+        ).get();
+        const existingDoc = sameCodeQuery.docs.find((doc) => {
+          const d = doc.data();
+          return (
+            d.session === courseData.session &&
+            d.semester === courseData.semester &&
+            (!schoolName || !d.schoolName || d.schoolName === schoolName)
+          );
+        });
 
-      let courseDocRef;
-      let courseId;
+        let courseDocRef;
+        let courseId;
 
-      if (existingDoc) {
-        const doc = existingDoc;
-        courseDocRef = doc.ref;
-        const existingData = doc.data();
-        courseId = existingData.courseId;
+        if (existingDoc) {
+          const doc = existingDoc;
+          courseDocRef = doc.ref;
+          const existingData = doc.data();
+          courseId = existingData.courseId;
 
-        if (userType === "student") {
-          const studentsEnrolled = existingData.studentsEnrolled || [];
-          if (!studentsEnrolled.includes(requesterUid)) {
+          if (userType === "student") {
+            const studentsEnrolled = existingData.studentsEnrolled || [];
+            if (!studentsEnrolled.includes(requesterUid)) {
+              await courseDocRef.update({
+                studentsEnrolled: [...studentsEnrolled, requesterUid],
+                updatedAt: now,
+              });
+            }
+          } else if (userType === "lecturer") {
+            const extractedLecturerNames = courseData.lecturers || [];
+            const resolvedLecturerIds = new Set(existingData.lecturerIds || []);
+            resolvedLecturerIds.add(requesterUid);
+
+            const matchedLecturerIds = await Promise.all(
+              extractedLecturerNames.map(async (rawName) => {
+                const sanitizedName = rawName
+                  .replace(/(dr\.|engr\.|mr\.|mrs\.|prof\.)/gi, "")
+                  .trim();
+                const nameParts = sanitizedName.split(" ");
+                const lastName = nameParts[nameParts.length - 1];
+                return lastName
+                  ? findLecturerUidByLastName(lastName, schoolName)
+                  : null;
+              }),
+            );
+            matchedLecturerIds.forEach((uid) => {
+              if (uid) resolvedLecturerIds.add(uid);
+            });
+
             await courseDocRef.update({
-              studentsEnrolled: [...studentsEnrolled, requesterUid],
+              lecturerIds: Array.from(resolvedLecturerIds),
               updatedAt: now,
             });
           }
-        } else if (userType === "lecturer") {
-          const extractedLecturerNames = courseData.lecturers || [];
-          const resolvedLecturerIds = new Set(existingData.lecturerIds || []);
-          resolvedLecturerIds.add(requesterUid);
-
-          const matchedLecturerIds = await Promise.all(
-            extractedLecturerNames.map(async (rawName) => {
-              const sanitizedName = rawName
-                .replace(/(dr\.|engr\.|mr\.|mrs\.|prof\.)/gi, "")
-                .trim();
-              const nameParts = sanitizedName.split(" ");
-              const lastName = nameParts[nameParts.length - 1];
-              return lastName
-                ? findLecturerUidByLastName(lastName, schoolName)
-                : null;
-            }),
+        } else {
+          courseId = generateCourseId(
+            courseData.courseTitle,
+            courseData.courseCode,
           );
-          matchedLecturerIds.forEach((uid) => {
-            if (uid) resolvedLecturerIds.add(uid);
-          });
+          courseDocRef = Course.doc();
 
-          await courseDocRef.update({
-            lecturerIds: Array.from(resolvedLecturerIds),
+          let initialLecturerIds = [];
+          if (userType === "lecturer") {
+            const resolvedSet = new Set([requesterUid]);
+            const extractedLecturerNames = courseData.lecturers || [];
+
+            const matchedLecturerIds = await Promise.all(
+              extractedLecturerNames.map(async (rawName) => {
+                const sanitizedName = rawName
+                  .replace(/(dr\.|engr\.|mr\.|mrs\.|prof\.)/gi, "")
+                  .trim();
+                const nameParts = sanitizedName.split(" ");
+                const lastName = nameParts[nameParts.length - 1];
+                return lastName
+                  ? findLecturerUidByLastName(lastName, schoolName)
+                  : null;
+              }),
+            );
+            matchedLecturerIds.forEach((uid) => {
+              if (uid) resolvedSet.add(uid);
+            });
+            initialLecturerIds = Array.from(resolvedSet);
+          }
+
+          // Firestore rejects `undefined` values, so every optional field
+          // falls back to null.
+          const newCourseData = {
+            ...courseData,
+            courseId,
+            schoolName,
+            schoolCode: req.user?.schoolCode || studentInfo?.schoolCode || null,
+            department:
+              studentInfo?.department ||
+              departmentInfo?.department ||
+              req.user?.department ||
+              null,
+            level: courseData.level || studentInfo?.level || "",
+            studentsEnrolled: userType === "student" ? [requesterUid] : [],
+            lecturerIds: initialLecturerIds,
+            isActive: true,
+            createdAt: now,
             updatedAt: now,
-          });
+          };
+
+          await courseDocRef.set(newCourseData);
         }
-      } else {
-        courseId = generateCourseId(
-          courseData.courseTitle,
-          courseData.courseCode,
-        );
-        courseDocRef = Course.doc();
-
-        let initialLecturerIds = [];
-        if (userType === "lecturer") {
-          const resolvedSet = new Set([requesterUid]);
-          const extractedLecturerNames = courseData.lecturers || [];
-
-          const matchedLecturerIds = await Promise.all(
-            extractedLecturerNames.map(async (rawName) => {
-              const sanitizedName = rawName
-                .replace(/(dr\.|engr\.|mr\.|mrs\.|prof\.)/gi, "")
-                .trim();
-              const nameParts = sanitizedName.split(" ");
-              const lastName = nameParts[nameParts.length - 1];
-              return lastName
-                ? findLecturerUidByLastName(lastName, schoolName)
-                : null;
-            }),
-          );
-          matchedLecturerIds.forEach((uid) => {
-            if (uid) resolvedSet.add(uid);
-          });
-          initialLecturerIds = Array.from(resolvedSet);
-        }
-
-        // Firestore rejects `undefined` values, so every optional field
-        // falls back to null.
-        const newCourseData = {
-          ...courseData,
-          courseId,
-          schoolName,
-          schoolCode: req.user?.schoolCode || studentInfo?.schoolCode || null,
-          department:
-            studentInfo?.department ||
-            departmentInfo?.department ||
-            req.user?.department ||
-            null,
-          level: courseData.level || studentInfo?.level || "",
-          studentsEnrolled: userType === "student" ? [requesterUid] : [],
-          lecturerIds: initialLecturerIds,
-          isActive: true,
-          createdAt: now,
-          updatedAt: now,
-        };
-
-        await courseDocRef.set(newCourseData);
-      }
-      return courseId;
-    }));
+        return courseId;
+      }),
+    );
 
     const userQuery = await User.where("uid", "==", requesterUid)
       .limit(1)
@@ -3656,7 +3719,9 @@ export const uploadCourseDetails = async (req, res) => {
         );
         await userDocRef.update({
           enrolledCourses: updatedEnrolled,
-          ...(studentInfo?.level ? { current_level: String(studentInfo.level).trim() } : {}),
+          ...(studentInfo?.level
+            ? { current_level: String(studentInfo.level).trim() }
+            : {}),
           updatedAt: now,
         });
       } else if (userType === "lecturer") {
@@ -3700,10 +3765,19 @@ export const uploadCourseDetails = async (req, res) => {
           newLevel: studentInfo?.level,
         });
       } catch (error) {
-        console.error("Failed to detect academic session recap:", error.message);
+        console.error(
+          "Failed to detect academic session recap:",
+          error.message,
+        );
       }
     });
-    const extractedSessions = [...new Set(courses.map((course) => String(course.session || "").trim()).filter(Boolean))];
+    const extractedSessions = [
+      ...new Set(
+        courses
+          .map((course) => String(course.session || "").trim())
+          .filter(Boolean),
+      ),
+    ];
     // The form's session is only a report: one misread or out-of-date form
     // must not move the whole school. The institution rep confirms a new
     // session once enough people report it (utils/academicCalendar.js).
@@ -3718,7 +3792,10 @@ export const uploadCourseDetails = async (req, res) => {
             role: userType,
           });
         } catch (error) {
-          console.error("Failed to record detected academic session:", error.message);
+          console.error(
+            "Failed to record detected academic session:",
+            error.message,
+          );
         }
       });
     }
@@ -3793,6 +3870,7 @@ export const createCourseContent = async (req, res) => {
   const controllerName = "createCourseContentController";
   const action = "createCourseContent";
   try {
+    console.log("Create Course Outline Action Ongoing...");
     const { courseId } = req.params;
     const { topic, lectureId } = req.body;
     const requesterUid = req.user?.uid || req.user?.id;
@@ -3913,12 +3991,19 @@ export const createCourseContent = async (req, res) => {
   }
 };
 export const extractCourseContentFromImage = async (req, res) => {
+  console.log("Course Extraction Ongoing...");
   const startTime = Date.now();
   const controllerName = "extractCourseContentFromImageController";
   const action = "extractCourseContentFromImage";
   const fail = (status, message) => {
     setImmediate(() =>
-      logControllerPerformance(controllerName, action, startTime, "error", message),
+      logControllerPerformance(
+        controllerName,
+        action,
+        startTime,
+        "error",
+        message,
+      ),
     );
     return res.status(status).json({ message });
   };
@@ -3929,7 +4014,10 @@ export const extractCourseContentFromImage = async (req, res) => {
       return fail(400, "Select an image to extract content from.");
     }
     if (!req.file.mimetype?.startsWith("image/")) {
-      return fail(415, "Only image files can be used to extract course content.");
+      return fail(
+        415,
+        "Only image files can be used to extract course content.",
+      );
     }
 
     const courseQuery = await Course.where("courseId", "==", courseId)
@@ -3981,17 +4069,30 @@ export const extractCourseContentFromImage = async (req, res) => {
     });
     const output = response.text?.replace(/```json|```/g, "").trim();
     if (!output) {
-      return fail(502, "The content extractor returned no result. Please try again.");
+      return fail(
+        502,
+        "The content extractor returned no result. Please try again.",
+      );
     }
 
     let extracted;
     try {
       extracted = JSON.parse(output);
     } catch {
-      return fail(502, "The content extractor returned an invalid result. Please try again.");
+      return fail(
+        502,
+        "The content extractor returned an invalid result. Please try again.",
+      );
     }
-    if (!extracted || typeof extracted !== "object" || Array.isArray(extracted)) {
-      return fail(502, "The content extractor returned an invalid result. Please try again.");
+    if (
+      !extracted ||
+      typeof extracted !== "object" ||
+      Array.isArray(extracted)
+    ) {
+      return fail(
+        502,
+        "The content extractor returned an invalid result. Please try again.",
+      );
     }
     if (extracted.isRelevant !== true) {
       const reason =
@@ -4028,7 +4129,9 @@ export const extractCourseContentFromImage = async (req, res) => {
         message: "AI capacity is temporarily unavailable. Please retry.",
       });
     }
-    return res.status(500).json({ message: "Unable to extract course content right now." });
+    return res
+      .status(500)
+      .json({ message: "Unable to extract course content right now." });
   }
 };
 export const createLectureSchedule = async (req, res) => {
@@ -4148,7 +4251,9 @@ export const createLectureSchedule = async (req, res) => {
       const lectureId = generateLectureId(courseId, lectureType);
       const lectureRef = Lectures.doc(lectureId);
       const shift = weekIndex * 7 * 24 * 60 * 60 * 1000;
-      const startAt = firstStart ? new Date(firstStart.getTime() + shift) : null;
+      const startAt = firstStart
+        ? new Date(firstStart.getTime() + shift)
+        : null;
       const endAt = firstEnd ? new Date(firstEnd.getTime() + shift) : null;
       const newLectureData = {
         ...finalPayload,
@@ -4238,6 +4343,7 @@ export const createLectureSchedule = async (req, res) => {
   }
 };
 export const uploadCourseMaterial = async (req, res) => {
+  console.log("Upload Course Material Action Ongoing...");
   const startTime = Date.now();
   const controllerName = "uploadCourseMaterialController";
   const action = "uploadCourseMaterial";

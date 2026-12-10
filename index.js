@@ -64,7 +64,12 @@ app.use((req, res, next) => {
 });
 
 app.use((req, res, next) => {
-  if (req.method === "POST" || req.method === "PUT" || req.method === "PATCH") {
+  if (
+    req.method === "POST" ||
+    req.method === "PUT" ||
+    req.method === "PATCH" ||
+    req.method === "DELETE"
+  ) {
     // Face-verification selfies are sent as base64 and exceed the 100kb default.
     const limit = req.path.endsWith("/verify-student") ? "10mb" : "100kb";
     express.json({ limit })(req, res, next);
