@@ -1,4 +1,6 @@
 import express from "express";
+import multer from "multer";
+import path from "path";
 import { protect, idempotencyMiddleware, upload } from "../../middleware/auth.js";
 import {
   manageExceptions,
@@ -25,6 +27,37 @@ import {
 } from "../../controllers/fetchActions.js";
 
 const router = express.Router();
+const allowedMaterialTypes = new Set([
+  "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-powerpoint",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "text/plain",
+  "text/csv",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/heic",
+  "image/heif",
+]);
+const allowedMaterialExtensions =
+  /\.(pdf|doc|docx|ppt|pptx|xls|xlsx|txt|csv|jpe?g|png|webp|heic|heif)$/i;
+const courseMaterialUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 15 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, callback) => {
+    if (
+      allowedMaterialTypes.has(file.mimetype) ||
+      allowedMaterialExtensions.test(path.extname(file.originalname || ""))
+    ) {
+      return callback(null, true);
+    }
+    return callback(new Error("Unsupported course material file type."));
+  },
+});
 
 router.get("/courses/fetch-my-courses", protect, fetchLecturerEnrolledCourses);
 router.get("/lectures/timeline", protect, fetchLecturersLecturesTimeline);
@@ -56,6 +89,7 @@ router.post(
   "/courses/uploadMaterial/:courseId",
   protect,
   idempotencyMiddleware,
+  courseMaterialUpload.single("file"),
   uploadCourseMaterial,
 );
 router.delete(

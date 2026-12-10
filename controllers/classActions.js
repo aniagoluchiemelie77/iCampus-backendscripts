@@ -39,6 +39,7 @@ import {
   generateCourseId,
 } from "../utils/idGenerator.js";
 import crypto from "crypto";
+import { Bucket } from "@upstash/blob";
 import { generateAttendancePDF } from "../templates/courseAttendanceTemplate.js";
 import { GoogleGenAI } from "@google/genai";
 import axios from "axios";
@@ -2196,11 +2197,11 @@ export const createCourseAssignment = async (req, res) => {
     const { courseId } = req.params;
     const {
       title,
-      description,
       dueDate,
       submissionMethod,
       submissionInfo,
       fileUrl,
+      fileUrls,
       lectureId,
     } = req.body ?? {};
     const requesterUid = req.user?.uid || req.user?.id;
@@ -2246,7 +2247,6 @@ export const createCourseAssignment = async (req, res) => {
     const newAssignment = {
       assignmentId,
       title,
-      description,
       dueDate: new Date(dueDate),
       submissionMethod,
       lectureId,
@@ -2255,6 +2255,11 @@ export const createCourseAssignment = async (req, res) => {
         typeof submissionInfo === "string" ? submissionInfo.trim() : "",
       fileUrl:
         typeof fileUrl === "string" && fileUrl.trim() ? fileUrl.trim() : null,
+      fileUrls: Array.isArray(fileUrls)
+        ? fileUrls.filter((url) => typeof url === "string" && url.trim())
+        : typeof fileUrl === "string" && fileUrl.trim()
+          ? [fileUrl.trim()]
+          : [],
       submissions: [],
     };
 
@@ -4349,21 +4354,21 @@ export const uploadCourseMaterial = async (req, res) => {
   const action = "uploadCourseMaterial";
   try {
     const { courseId } = req.params;
-    const { resourceTitle, resourceUrl, resourceSize, resourceMimetype } =
-      req.body;
+    const { resourceTitle } = req.body ?? {};
+    const file = req.file;
     const currentUserId = req.user?.uid || req.user?.id;
 
-    if (!resourceUrl) {
+    if (!file?.buffer) {
       logControllerPerformance(
         controllerName,
         action,
         startTime,
         "error",
-        "Missing material URL parameter.",
+        "Missing course material file.",
       );
       return res
         .status(400)
-        .json({ message: "Missing material URL parameter." });
+        .json({ message: "A course material file is required." });
     }
 
     const courseQuery = await Course.where("courseId", "==", courseId)
@@ -4398,13 +4403,38 @@ export const uploadCourseMaterial = async (req, res) => {
         message: "Unauthorized. You are not a lecturer for this course.",
       });
     }
+
+    const safeFileName = (file.originalname || "course-material")
+      .replace(/[^\w.-]/g, "_")
+      .slice(-160);
+    const storagePath = `course-materials/${crypto.randomUUID()}-${safeFileName}`;
+    const bucket = Bucket.fromEnv();
+    const blob = await bucket.put(storagePath, file.buffer, {
+      contentType: file.mimetype,
+    });
+    if (!blob.url) {
+      try {
+        await bucket.del(storagePath);
+      } catch (cleanupError) {
+        console.error(
+          "Could not remove material uploaded to a private Upstash Blob bucket:",
+          cleanupError,
+        );
+      }
+      throw new Error(
+        "The Upstash Blob bucket must be public to serve course materials.",
+      );
+    }
+    const resourceUrl = blob.url;
+
     const newResource = {
       resourceId: `res_${uuidv4()}`,
       resourceTitle:
-        resourceTitle || resourceUrl.split("/").pop() || "Untitled Document",
+        resourceTitle || file.originalname || "Untitled Document",
       resourceUrl,
-      resourceSize: resourceSize || 0,
-      resourceMimetype: resourceMimetype || "application/octet-stream",
+      resourceSize: file.size || 0,
+      resourceMimetype: file.mimetype || "application/octet-stream",
+      storagePath,
     };
 
     const existingResources = course.resources || [];
@@ -4478,7 +4508,9 @@ export const uploadCourseMaterial = async (req, res) => {
       resource: newResource,
     });
   } catch (error) {
-    console.error("Backend Upload Sync Error:", error.message);
+    const errorMessage =
+      error instanceof Error ? error.message : "Unknown upload error";
+    console.error("Backend Upload Sync Error:", errorMessage);
     logControllerPerformance(
       controllerName,
       action,
@@ -4486,9 +4518,13 @@ export const uploadCourseMaterial = async (req, res) => {
       "error",
       error.message,
     );
-    return res
-      .status(500)
-      .json({ message: "Server error during upload synchronization." });
+    return res.status(500).json({
+      message:
+        errorMessage ===
+        "The Upstash Blob bucket must be public to serve course materials."
+          ? errorMessage
+          : "Server error during upload synchronization.",
+    });
   }
 };
 export const editCourseContent = async (req, res) => {

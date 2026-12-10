@@ -140,8 +140,8 @@ export const lectureSchema = new mongoose.Schema({
 const assignmentSchema = new mongoose.Schema({
   id: { type: String, unique: true, required: true },
   title: { type: String, required: true },
-  description: { type: String },
   fileUrl: { type: String },
+  fileUrls: [{ type: String }],
   dueDate: { type: Date, required: true },
   courseId: { type: String, required: true },
   lectureId: { type: String },
@@ -167,6 +167,7 @@ const courseResource = new mongoose.Schema({
   resourceUrl: String,
   resourceSize: String,
   resourceMimetype: String,
+  storagePath: String,
 });
 export const courseSchema = new mongoose.Schema(
   {

@@ -26,6 +26,7 @@
     "@deepgram/sdk": "^5.0.0",
     "@google-cloud/vision": "^5.3.7",
     "@google/genai": "^2.27.0",
+    "@upstash/blob": "^0.0.14",
     "@upstash/qstash": "^2.11.2",
     "@upstash/redis": "^1.38.0",
     "agora-token": "^2.0.7",
