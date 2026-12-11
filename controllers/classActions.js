@@ -4352,6 +4352,8 @@ export const uploadCourseMaterial = async (req, res) => {
   const startTime = Date.now();
   const controllerName = "uploadCourseMaterialController";
   const action = "uploadCourseMaterial";
+  let bucket;
+  let uploadedPath;
   try {
     const { courseId } = req.params;
     const { resourceTitle } = req.body ?? {};
@@ -4408,13 +4410,15 @@ export const uploadCourseMaterial = async (req, res) => {
       .replace(/[^\w.-]/g, "_")
       .slice(-160);
     const storagePath = `course-materials/${crypto.randomUUID()}-${safeFileName}`;
-    const bucket = Bucket.fromEnv();
+    bucket = Bucket.fromEnv();
+    uploadedPath = storagePath;
     const blob = await bucket.put(storagePath, file.buffer, {
       contentType: file.mimetype,
     });
     if (!blob.url) {
       try {
         await bucket.del(storagePath);
+        uploadedPath = null;
       } catch (cleanupError) {
         console.error(
           "Could not remove material uploaded to a private Upstash Blob bucket:",
@@ -4458,6 +4462,7 @@ export const uploadCourseMaterial = async (req, res) => {
       resources: updatedResources,
       updatedAt: now,
     });
+    uploadedPath = null;
 
     setImmediate(async () => {
       try {
@@ -4510,6 +4515,13 @@ export const uploadCourseMaterial = async (req, res) => {
   } catch (error) {
     const errorMessage =
       error instanceof Error ? error.message : "Unknown upload error";
+    if (bucket && uploadedPath) {
+      try {
+        await bucket.del(uploadedPath);
+      } catch (cleanupError) {
+        console.error("Could not clean up failed course material upload:", cleanupError);
+      }
+    }
     console.error("Backend Upload Sync Error:", errorMessage);
     logControllerPerformance(
       controllerName,
