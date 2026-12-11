@@ -8,6 +8,7 @@ import {
   toDate,
   wallClockToDate,
 } from "../utils/lectureTime.js";
+import { v4 as uuidv4 } from "uuid";
 import {
   REMINDER_LATE_MINUTES,
   REMINDER_LEAD_MINUTES,
