@@ -23,8 +23,9 @@
 //   4. the newest session on at least MIN_COURSES courses
 //   5. a default window from defaultStartMonth around today
 import admin from "firebase-admin";
-import { OperationalInstitutions, SessionDetections } from "../tableDeclarations.js";
+import { Course, OperationalInstitutions, SessionDetections } from "../tableDeclarations.js";
 import { toDate } from "./lectureTime.js";
+import { resetCourseEnrollments } from "./courseEnrollmentRollover.js";
 
 export const DEFAULT_START_MONTH = 9; // September, the usual Nigerian start
 export const SUGGEST_MIN_REPORTERS = Number(process.env.SESSION_SUGGEST_MIN_REPORTERS) || 5;
@@ -385,7 +386,7 @@ const save = (ref, cal, actorUid, extra = {}) =>
  * when the new one starts, or earlier if the rep had planned an earlier end
  * (a break between sessions).
  */
-export const startSession = async (doc, body, actorUid, now = new Date()) => {
+export const startSession = async (doc, body, actorUid, now = new Date(), schoolCode = null) => {
   const cal = readCalendar(doc.data());
   const label = cleanLabel(body.label);
   const startsAt = parseDate(body.startsAt, "start date");
@@ -414,8 +415,16 @@ export const startSession = async (doc, body, actorUid, now = new Date()) => {
       ]
     : cal.history;
   const next = { current: { label, startsAt, endsAt, setBy: actorUid, setAt: now }, history };
+  const resetCourses = cal.current
+    ? await resetCourseEnrollments({
+        courseCollection: Course,
+        schoolCode,
+        actorUid,
+        now,
+      })
+    : 0;
   await save(doc.ref, next, actorUid, { dismissed: cal.dismissed.filter((k) => k !== key) });
-  return { previous: cal.current, current: next.current };
+  return { previous: cal.current, current: next.current, resetCourses };
 };
 
 /** Renames the current session or moves its dates. The previous session's end follows a new start date. */

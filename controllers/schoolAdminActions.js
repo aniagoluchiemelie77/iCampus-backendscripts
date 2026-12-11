@@ -1408,13 +1408,20 @@ const notifySchoolReps = (req, schoolCode, title, message) => {
 export const getAcademicCalendar = withCalendar(false, null);
 
 export const startAcademicSession = withCalendar(true, async (req, doc, scope) => {
-  const { previous, current } = await startSession(doc, req.body || {}, req.admin.uid);
+  const { previous, current, resetCourses } = await startSession(
+    doc,
+    req.body || {},
+    req.admin.uid,
+    new Date(),
+    scope.schoolCode,
+  );
   recordSchoolAudit(req, "academic_session_started", {
     schoolCode: scope.schoolCode,
     session: current.label,
     startsAt: current.startsAt,
     endsAt: current.endsAt,
     previous: previous?.label || null,
+    resetCourses,
   });
   notifySchoolReps(
     req,
@@ -1422,7 +1429,7 @@ export const startAcademicSession = withCalendar(true, async (req, doc, scope) =
     "New academic session",
     `${fullName(req.admin)} started the ${current.label} session. Dashboards now show ${current.label}${previous ? `; ${previous.label} is in the session picker` : ""}.`,
   );
-  return `${current.label} is now the current session.`;
+  return `${current.label} is now the current session.${resetCourses ? ` Student and lecturer memberships were cleared from ${resetCourses} course${resetCourses === 1 ? "" : "s"}.` : ""}`;
 });
 
 export const updateAcademicSession = withCalendar(true, async (req, doc, scope) => {
