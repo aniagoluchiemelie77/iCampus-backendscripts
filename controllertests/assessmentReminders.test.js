@@ -1,4 +1,5 @@
 import {
+  assessmentAccessState,
   assessmentReminderText,
   dueAssessmentReminders,
 } from "../utils/assessmentReminders.js";
@@ -21,6 +22,36 @@ describe("dueAssessmentReminders", () => {
     expect(kinds(test60, 20)).toEqual([]);
     expect(kinds(test60, 30)).toEqual(["deadline"]);
     expect(kinds(test60, 60)).toEqual([]);
+  });
+
+  describe("assessmentAccessState", () => {
+    const scheduledStart = new Date("2026-12-11T12:00:00Z");
+    const dueDate = new Date("2026-12-11T12:30:00Z");
+    const assessment = {
+      isPublished: true,
+      scheduledStart: scheduledStart.toISOString(),
+      dueDate: dueDate.toISOString(),
+    };
+
+    test("allows a 15-minute late start but closes strictly at dueDate", () => {
+      expect(assessmentAccessState(assessment, new Date("2026-12-11T11:59:59Z"))).toBe("not_started");
+      expect(assessmentAccessState(assessment, new Date("2026-12-11T12:15:00Z"))).toBe("open");
+      expect(assessmentAccessState(assessment, new Date("2026-12-11T12:15:01Z"))).toBe("late");
+      expect(assessmentAccessState(assessment, dueDate)).toBe("closed");
+    });
+  });
+
+  test("uses countdown stages for assessments with a dueDate", () => {
+    const deadline = at(24 * 60).toISOString();
+    expect(kinds({ isPublished: true, dueDate: deadline }, 0)).toEqual([
+      "deadline-day",
+    ]);
+    expect(kinds({ isPublished: true, dueDate: deadline }, 23 * 60)).toEqual([
+      "deadline-hour",
+    ]);
+    expect(
+      kinds({ isPublished: true, dueDate: deadline }, 24 * 60 - 10),
+    ).toEqual(["deadline"]);
   });
 
   test("a short test is never 'closing' before it opens", () => {

@@ -2,20 +2,46 @@ import { toDate } from "./lectureTime.js";
 
 export const REMINDER_LEAD_MINUTES = 45;
 export const REMINDER_LATE_MINUTES = 15;
+export const REMINDER_DAY_MINUTES = 24 * 60;
+export const REMINDER_HOUR_MINUTES = 60;
+export const ASSESSMENT_START_GRACE_MINUTES = 15;
 
 const MINUTE = 60000;
 
 export const assessmentDeadline = (assessment) =>
   toDate(assessment.endTime) || toDate(assessment.dueDate);
 
+export const assessmentAccessState = (assessment, now = new Date()) => {
+  if (assessment.isPublished !== true) return "unavailable";
+  const start = toDate(assessment.scheduledStart);
+  const deadline = assessmentDeadline(assessment);
+  const nowMs = now.getTime();
+  if (deadline && nowMs >= deadline.getTime()) return "closed";
+  if (
+    start &&
+    nowMs < start.getTime()
+  ) {
+    return "not_started";
+  }
+  if (
+    start &&
+    nowMs >
+      start.getTime() + ASSESSMENT_START_GRACE_MINUTES * MINUTE
+  ) {
+    return "late";
+  }
+  return "open";
+};
+
 /**
  * Reminders an assessment needs at `now`:
  *  - "start":    up to 45 minutes before it opens
  *  - "live":     it has just opened (up to 15 minutes late, to survive a restart)
- *  - "deadline": it is open and closes soon
+ *  - "deadline-day": it closes within 24 hours
+ *  - "deadline-hour": it closes within one hour
+ *  - "deadline": it closes within 45 minutes
  *
- * The deadline lead shrinks for short tests (half the time they are open), so
- * a 30-minute test isn't announced as "closing" the moment it opens.
+ * Each countdown stage is sent once per assessment.
  */
 export const dueAssessmentReminders = (assessment, now) => {
   if (assessment.isPublished !== true) return [];
@@ -35,10 +61,23 @@ export const dueAssessmentReminders = (assessment, now) => {
     }
   }
   if (deadline && (!start || start.getTime() <= nowMs)) {
+    const untilDeadline = deadline.getTime() - nowMs;
     const openFor = start ? deadline.getTime() - start.getTime() : Infinity;
-    const lead = Math.min(REMINDER_LEAD_MINUTES * MINUTE, openFor / 2);
-    if (deadline.getTime() - nowMs <= lead) {
+    const deadlineLead = start
+      ? Math.min(REMINDER_LEAD_MINUTES * MINUTE, openFor / 2)
+      : REMINDER_LEAD_MINUTES * MINUTE;
+    if (untilDeadline <= deadlineLead) {
       reminders.push({ kind: "deadline", target: deadline });
+    } else if (
+      untilDeadline <= REMINDER_HOUR_MINUTES * MINUTE &&
+      openFor > REMINDER_HOUR_MINUTES * MINUTE
+    ) {
+      reminders.push({ kind: "deadline-hour", target: deadline });
+    } else if (
+      untilDeadline <= REMINDER_DAY_MINUTES * MINUTE &&
+      openFor > REMINDER_HOUR_MINUTES * MINUTE
+    ) {
+      reminders.push({ kind: "deadline-day", target: deadline });
     }
   }
   return reminders;
@@ -69,6 +108,18 @@ export const assessmentReminderText = ({ kind, target, deadline, now, testTitle,
       message: deadline
         ? `${subject} is open now and closes ${timeUntil(deadline - now)}.`
         : `${subject} is open now.`,
+    };
+  }
+  if (kind === "deadline-day") {
+    return {
+      title: "Assessment coming up",
+      message: `${subject} closes ${timeUntil(target - now)}.`,
+    };
+  }
+  if (kind === "deadline-hour") {
+    return {
+      title: "Assessment due soon",
+      message: `${subject} closes ${timeUntil(target - now)}. Submit before the deadline.`,
     };
   }
   return {

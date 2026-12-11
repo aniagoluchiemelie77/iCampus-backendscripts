@@ -10,8 +10,10 @@ import {
 } from "../utils/lectureTime.js";
 import { v4 as uuidv4 } from "uuid";
 import {
+  REMINDER_DAY_MINUTES,
   REMINDER_LATE_MINUTES,
   REMINDER_LEAD_MINUTES,
+  assessmentAccessState,
   assessmentDeadline,
   assessmentReminderText,
   dueAssessmentReminders,
@@ -242,6 +244,7 @@ export const checkTestStatus = async (req, res) => {
     const testDoc = assessmentQuery.docs[0];
     const test = { id: testDoc.id, ...testDoc.data() };
     const hasSubmitted = !submissionQuery.empty;
+    const accessState = assessmentAccessState(test);
 
     const courseQuery = await Course.where("courseId", "==", test.courseId)
       .limit(1)
@@ -260,6 +263,7 @@ export const checkTestStatus = async (req, res) => {
 
     return res.status(200).json({
       hasSubmitted: hasSubmitted,
+      accessState,
       // Answer keys never leave the server for students; grading happens
       // in submitAssessment.
       test: isCourseLecturer ? test : stripAnswerKeys(test),
@@ -597,6 +601,7 @@ export const createAssessment = async (req, res) => {
               payload: {
                 userName: student.firstname,
                 courseTitle: course.courseTitle || course.title,
+                assessmentId,
                 testTitle: title,
                 dueDate,
                 date: formattedDate,
@@ -1531,6 +1536,14 @@ export const submitAssessment = async (req, res) => {
     if (!storedTest.isPublished) {
       return res.status(403).json({ message: "This assessment is not open." });
     }
+    if (assessmentAccessState(storedTest) !== "open") {
+      return res.status(410).json({
+        message:
+          assessmentAccessState(storedTest) === "closed"
+            ? "The assessment deadline has passed. Submissions are closed."
+            : "The assessment is no longer available to start.",
+      });
+    }
     const grading = await gradeSubmission(storedTest, answers, { ai });
 
     const result = await db.runTransaction(async (transaction) => {
@@ -1553,6 +1566,9 @@ export const submitAssessment = async (req, res) => {
       const studentUser = userQuery.empty ? null : userQuery.docs[0].data();
       const userDocRef = userQuery.empty ? null : userQuery.docs[0].ref;
       const test = testQuery.empty ? null : testQuery.docs[0].data();
+      if (!test || assessmentAccessState(test, new Date()) !== "open") {
+        return { error: "assessment_window_closed" };
+      }
 
       const rawSelfieStatus = proctoringData?.entrySelfieUrl || "";
       const isImpersonator = rawSelfieStatus.startsWith("FRAUD_BLOCKED");
@@ -1658,6 +1674,12 @@ export const submitAssessment = async (req, res) => {
       return res
         .status(403)
         .json({ message: "You have already submitted this test." });
+    }
+    if (result.error === "assessment_window_closed") {
+      return res.status(410).json({
+        message:
+          "The assessment deadline has passed. Submissions are closed.",
+      });
     }
 
     const { isImpersonator, isFlagged, customSubmissionId, test } = result;
@@ -2864,7 +2886,7 @@ export const handleUpcomingAssessmentRemindersCron = async () => {
     const now = new Date();
     const startWindow = new Date(now.getTime() - REMINDER_LATE_MINUTES * 60000);
     const reminderDeadline = new Date(
-      now.getTime() + REMINDER_LEAD_MINUTES * 60000,
+      now.getTime() + REMINDER_DAY_MINUTES * 60000,
     );
     // Assessments may store schedule fields as ISO strings or Firestore Timestamps.
     const [
@@ -3465,7 +3487,13 @@ export const compareStudentFacesWithGemini = async (req, res) => {
         logControllerPerformance(controllerName, action, startTime, "success");
       });
       // Signed, 5-minute proof the attendance socket event must carry.
-      const { lectureId, liveness } = req.body || {};
+      const { attendance, lectureId, liveness } = req.body || {};
+      if (attendance === true && !lectureId) {
+        return res.status(400).json({
+          verified: false,
+          message: "The lecture context is missing.",
+        });
+      }
       const attendanceProof = issueIdentityProof({
         uid: req.user.uid,
         lectureId: typeof lectureId === "string" ? lectureId : null,
