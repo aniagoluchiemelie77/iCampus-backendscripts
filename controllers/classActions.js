@@ -2337,6 +2337,99 @@ export const createCourseAssignment = async (req, res) => {
     return res.status(500).json({ message: error.message });
   }
 };
+
+export const uploadAssignmentAttachments = async (req, res) => {
+  const startTime = Date.now();
+  const controllerName = "uploadAssignmentAttachmentsController";
+  const action = "uploadAssignmentAttachments";
+  let bucket;
+  const uploadedPaths = [];
+
+  try {
+    const { courseId } = req.params;
+    const files = Array.isArray(req.files) ? req.files : [];
+    const requesterUid = req.user?.uid || req.user?.id;
+
+    if (files.length === 0) {
+      return res.status(400).json({
+        message: "At least one assignment attachment is required.",
+      });
+    }
+
+    const courseQuery = await Course.where("courseId", "==", courseId)
+      .limit(1)
+      .get();
+    if (courseQuery.empty) {
+      return res.status(404).json({ message: "Course not found." });
+    }
+
+    const course = courseQuery.docs[0].data();
+    const isAuthorized = await checkContentAuthorization(requesterUid, course);
+    if (!isAuthorized) {
+      return res.status(403).json({ message: "Unauthorized Access" });
+    }
+
+    bucket = Bucket.fromEnv();
+    const attachments = [];
+    for (const file of files) {
+      const safeFileName = (file.originalname || "assignment-attachment")
+        .replace(/[^\w.-]/g, "_")
+        .slice(-160);
+      const storagePath = `assignment-attachments/${crypto.randomUUID()}-${safeFileName}`;
+      uploadedPaths.push(storagePath);
+      const blob = await bucket.put(storagePath, file.buffer, {
+        contentType: file.mimetype,
+      });
+      if (!blob.url) {
+        throw new Error(
+          "The Upstash Blob bucket must be public to serve assignment attachments.",
+        );
+      }
+
+      attachments.push({
+        url: blob.url,
+        name: file.originalname || safeFileName,
+        mimeType: file.mimetype || "application/octet-stream",
+        size: file.size || 0,
+        storagePath,
+      });
+    }
+
+    setImmediate(() =>
+      logControllerPerformance(controllerName, action, startTime, "success"),
+    );
+    return res.status(200).json({
+      success: true,
+      attachments,
+      urls: attachments.map((attachment) => attachment.url),
+    });
+  } catch (error) {
+    if (bucket && uploadedPaths.length > 0) {
+      await Promise.allSettled(
+        uploadedPaths.map((storagePath) => bucket.del(storagePath)),
+      );
+    }
+    const errorMessage =
+      error instanceof Error ? error.message : "Unknown upload error";
+    console.error("Assignment Attachment Upload Error:", errorMessage);
+    setImmediate(() =>
+      logControllerPerformance(
+        controllerName,
+        action,
+        startTime,
+        "error",
+        errorMessage,
+      ),
+    );
+    return res.status(500).json({
+      message:
+        errorMessage ===
+        "The Upstash Blob bucket must be public to serve assignment attachments."
+          ? errorMessage
+          : "Could not upload assignment attachments.",
+    });
+  }
+};
 export const uploadCourseDetailsManually = async (req, res) => {
   const startTime = Date.now();
   const controllerName = "uploadCourseDetailsManuallyController";
@@ -3121,23 +3214,33 @@ export const getCourseGradebook = async (req, res) => {
       // Count each lecture once: present, or excused by an approved exception.
       const presentLectures = new Set(
         attendanceRecords
-          .filter((r) => r.status === "Present")
+          .filter(
+            (r) =>
+              r.status === "Present" && heldLectureIds.has(r.lectureId),
+          )
           .map((r) => r.lectureId),
       );
       const excusedLectures = new Set(
         exceptions
           .filter(
-            (e) => e.status === "approved" && !presentLectures.has(e.lectureId),
+            (e) =>
+              e.status === "approved" &&
+              heldLectureIds.has(e.lectureId) &&
+              !presentLectures.has(e.lectureId),
           )
           .map((e) => e.lectureId),
       );
       const presentCount = presentLectures.size;
       const excusedCount = excusedLectures.size;
-      const attendancePct = lecturesHeld
-        ? round1(
-            Math.min(100, ((presentCount + excusedCount) / lecturesHeld) * 100),
-          )
-        : null;
+      const eligibleLectures = Math.max(lecturesHeld - excusedCount, 0);
+      const attendancePct =
+        lecturesHeld > 0
+          ? round1(
+              eligibleLectures > 0
+                ? Math.min(100, (presentCount / eligibleLectures) * 100)
+                : 100,
+            )
+          : null;
 
       // One submission per test (the server enforces this); flagged
       // impersonation submissions already carry a score of 0.

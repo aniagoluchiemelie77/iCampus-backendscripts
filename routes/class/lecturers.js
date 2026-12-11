@@ -15,6 +15,7 @@ import {
   editCourseContent,
   deleteCourseContent,
   createCourseAssignment,
+  uploadAssignmentAttachments,
   deleteCourseAssignment,
   getAssessmentReport,
   editLectures,
@@ -58,6 +59,19 @@ const courseMaterialUpload = multer({
     return callback(new Error("Unsupported course material file type."));
   },
 });
+const assignmentAttachmentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 15 * 1024 * 1024, files: 6 },
+  fileFilter: (req, file, callback) => {
+    if (
+      allowedMaterialTypes.has(file.mimetype) ||
+      allowedMaterialExtensions.test(path.extname(file.originalname || ""))
+    ) {
+      return callback(null, true);
+    }
+    return callback(new Error("Unsupported assignment attachment type."));
+  },
+});
 
 router.get("/courses/fetch-my-courses", protect, fetchLecturerEnrolledCourses);
 router.get("/lectures/timeline", protect, fetchLecturersLecturesTimeline);
@@ -99,6 +113,13 @@ router.delete(
   deleteCourseMaterial,
 );
 router.post("/courses/:courseId/assignments", protect, createCourseAssignment);
+router.post(
+  "/courses/:courseId/assignments/upload",
+  protect,
+  idempotencyMiddleware,
+  assignmentAttachmentUpload.array("files", 6),
+  uploadAssignmentAttachments,
+);
 router.delete(
   "/courses/:courseId/assignments/:assignmentId",
   protect,
