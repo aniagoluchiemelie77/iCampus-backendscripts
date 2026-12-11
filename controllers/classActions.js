@@ -2250,7 +2250,9 @@ export const createCourseAssignment = async (req, res) => {
       title,
       dueDate: new Date(dueDate),
       submissionMethod,
-      lectureId,
+      ...(typeof lectureId === "string" && lectureId.trim()
+        ? { lectureId: lectureId.trim() }
+        : {}),
       courseId,
       submissionInfo:
         typeof submissionInfo === "string" ? submissionInfo.trim() : "",
