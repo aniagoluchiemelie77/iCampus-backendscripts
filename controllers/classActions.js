@@ -2245,6 +2245,44 @@ export const createCourseAssignment = async (req, res) => {
     }
 
     const assignmentId = generateAssignmentId(courseId);
+    const lecturerName =
+      `${req.user?.firstname || ""} ${req.user?.lastname || ""}`.trim() ||
+      req.user?.username ||
+      "Your lecturer";
+    const suppliedAttachments = Array.isArray(req.body?.attachments)
+      ? req.body.attachments
+      : [];
+    const normalizedFileUrls = Array.isArray(fileUrls)
+      ? fileUrls.filter(
+          (url) => typeof url === "string" && url.trim(),
+        )
+      : typeof fileUrl === "string" && fileUrl.trim()
+        ? [fileUrl.trim()]
+        : [];
+    const attachmentMetadata = (
+      suppliedAttachments.length
+        ? suppliedAttachments
+        : normalizedFileUrls.map((url) => ({
+            url,
+            type: /\.(png|jpe?g|webp|gif|heic)$/i.test(url)
+              ? "image"
+              : "file",
+            fileName: "Assignment attachment",
+          }))
+    )
+      .filter(
+        (attachment) =>
+          typeof attachment?.url === "string" && attachment.url.trim(),
+      )
+      .map((attachment) => ({
+        url: attachment.url.trim(),
+        type: attachment.type === "image" ? "image" : "file",
+        fileName:
+          typeof attachment.fileName === "string" &&
+          attachment.fileName.trim()
+            ? attachment.fileName.trim()
+            : "Assignment attachment",
+      }));
     const newAssignment = {
       assignmentId,
       title,
@@ -2263,6 +2301,7 @@ export const createCourseAssignment = async (req, res) => {
         : typeof fileUrl === "string" && fileUrl.trim()
           ? [fileUrl.trim()]
           : [],
+      attachments: attachmentMetadata,
       submissions: [],
     };
 
@@ -2306,6 +2345,9 @@ export const createCourseAssignment = async (req, res) => {
                 assignmentId,
                 assignmentTitle: title,
                 dueDate: formattedDate,
+                lecturerName,
+                uploadedAt: now.toISOString(),
+                attachments: attachmentMetadata,
               },
               entityId: assignmentId,
               entityType: "assignment",
@@ -4536,6 +4578,10 @@ export const uploadCourseMaterial = async (req, res) => {
       );
     }
     const resourceUrl = blob.url;
+    const lecturerName =
+      `${req.user?.firstname || ""} ${req.user?.lastname || ""}`.trim() ||
+      req.user?.username ||
+      "Your lecturer";
 
     const newResource = {
       resourceId: `res_${uuidv4()}`,
@@ -4597,6 +4643,17 @@ export const uploadCourseMaterial = async (req, res) => {
                 course,
                 fileName,
                 materialUrl: resourceUrl,
+                lecturerName,
+                uploadedAt: now.toISOString(),
+                attachments: [
+                  {
+                    url: resourceUrl,
+                    type: file.mimetype?.startsWith("image/")
+                      ? "image"
+                      : "file",
+                    fileName,
+                  },
+                ],
               },
               entityId: courseId,
               entityType: "course",
