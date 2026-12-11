@@ -2282,6 +2282,12 @@ export const createCourseAssignment = async (req, res) => {
           attachment.fileName.trim()
             ? attachment.fileName.trim()
             : "Assignment attachment",
+        mimeType:
+          typeof attachment.mimeType === "string"
+            ? attachment.mimeType
+            : undefined,
+        size:
+          typeof attachment.size === "number" ? attachment.size : undefined,
       }));
     const newAssignment = {
       assignmentId,
@@ -4652,6 +4658,8 @@ export const uploadCourseMaterial = async (req, res) => {
                       ? "image"
                       : "file",
                     fileName,
+                    mimeType: file.mimetype || "application/octet-stream",
+                    size: file.size || 0,
                   },
                 ],
               },
