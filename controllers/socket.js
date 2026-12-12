@@ -20,6 +20,7 @@ import {
 import { registerAttendanceHandlers } from "./PhysicalClassControllers.js";
 import { resolveAuthUser } from "../middleware/auth.js";
 import { corsOrigin, socketCameThroughEdge } from "../middleware/security.js";
+import { resolveMeetingGuestToken } from "../utils/meetingGuestAuth.js";
 
 let io;
 
@@ -33,13 +34,24 @@ export const init = (httpServer) => {
     maxHttpBufferSize: 1e6,
   });
 
-  // Every connection must present a valid access token (the same one the app
-  // sends as "Authorization: Bearer"). The verified account is stored on
-  // socket.data.user and handlers trust it, never ids sent in payloads.
+  // Account tokens and scoped, approved meeting-guest tokens are separate
+  // identities; guests never enter account notification rooms.
   io.use(async (socket, next) => {
     if (!socketCameThroughEdge(socket.handshake.headers)) {
       return next(new Error("forbidden"));
     }
+    const guestToken = socket.handshake.auth?.guestToken;
+    if (guestToken) {
+      try {
+        const guest = await resolveMeetingGuestToken(String(guestToken));
+        if (!guest) return next(new Error("unauthorized"));
+        socket.data.guest = guest;
+        return next();
+      } catch {
+        return next(new Error("unauthorized"));
+      }
+    }
+
     const header = socket.handshake.headers?.authorization || "";
     const token =
       socket.handshake.auth?.token ||
@@ -57,38 +69,49 @@ export const init = (httpServer) => {
   });
 
   io.on("connection", (socket) => {
-    const authUid = String(socket.data.user.uid);
+    const authUid = socket.data.user?.uid
+      ? String(socket.data.user.uid)
+      : null;
     console.log("A user connected:", socket.id);
     // Personal room named by uid: services/notification.js and the live-class
     // "lecture_started" ping emit to io.to(uid). Only the authenticated
     // user's own room: a client-supplied id would let anyone read someone
     // else's notifications. join_room / join_user_room are older aliases and
     // ignore the id they are given.
-    socket.join(authUid);
-    const joinPersonalRoom = () => {
+    if (authUid) {
       socket.join(authUid);
-    };
-    socket.on("join_room", joinPersonalRoom);
-    socket.on("join_user_room", joinPersonalRoom);
+      const joinPersonalRoom = () => {
+        socket.join(authUid);
+      };
+      socket.on("join_room", joinPersonalRoom);
+      socket.on("join_user_room", joinPersonalRoom);
+    }
 
-    registerStudentInteractionHandlers(io, socket);
-    registerChatHandlers(io, socket);
-    registerNetworkFallbackHandlers(io, socket);
-    registerSpeakerTrackingHandlers(io, socket);
-    registerAttendanceTrackingHandlers(io, socket);
-    registerPermissionRequestsHandlers(io, socket);
-    registerMuteAllHandler(io, socket);
-    registerLectureLifecycleHandlers(io, socket);
-    registerStudentLifecycleHandlers(io, socket);
-    registerAudioControlHandlers(io, socket);
-    registerLecturerMediaControlHandlers(io, socket);
-    registerScreenShareHandlers(io, socket);
-    registerScreenShareStopHandlers(io, socket);
-    registerLectureStreamHandlers(io, socket);
-    registerWebRTCSignalingHandlers(io, socket);
+    if (socket.data.guest) {
+      registerStudentInteractionHandlers(io, socket);
+      registerChatHandlers(io, socket);
+      registerAttendanceTrackingHandlers(io, socket);
+      registerStudentLifecycleHandlers(io, socket);
+    } else {
+      registerStudentInteractionHandlers(io, socket);
+      registerChatHandlers(io, socket);
+      registerNetworkFallbackHandlers(io, socket);
+      registerSpeakerTrackingHandlers(io, socket);
+      registerAttendanceTrackingHandlers(io, socket);
+      registerPermissionRequestsHandlers(io, socket);
+      registerMuteAllHandler(io, socket);
+      registerLectureLifecycleHandlers(io, socket);
+      registerStudentLifecycleHandlers(io, socket);
+      registerAudioControlHandlers(io, socket);
+      registerLecturerMediaControlHandlers(io, socket);
+      registerScreenShareHandlers(io, socket);
+      registerScreenShareStopHandlers(io, socket);
+      registerLectureStreamHandlers(io, socket);
+      registerWebRTCSignalingHandlers(io, socket);
 
-    // Physical Lectures logic
-    registerAttendanceHandlers(io, socket);
+      // Physical Lectures logic
+      registerAttendanceHandlers(io, socket);
+    }
     socket.on("disconnect", () => {
       console.log("User disconnected");
     });

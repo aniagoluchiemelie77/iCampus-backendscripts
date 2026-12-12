@@ -9,6 +9,7 @@ export const Assessment = db.collection("assessments");
 export const TestSubmission = db.collection("testsubmission");
 export const Attendance = db.collection("attendance");
 export const Lectures = db.collection("lectures");
+export const MeetingGuestRequests = db.collection("meetingGuestRequests");
 export const UserSessions = db.collection("usersessions");
 export const Notification = db.collection("notifications");
 export const OperationalInstitutions = db.collection("operationalinstitutions");

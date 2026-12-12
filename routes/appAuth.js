@@ -1,7 +1,13 @@
 import { Router } from "express";
-import { protect, idempotencyMiddleware } from "../middleware/auth.js";
+import {
+  guestSessionIpLimiter,
+  guestStatusLimiter,
+  protect,
+  idempotencyMiddleware,
+} from "../middleware/auth.js";
 import {
   handleAgoraTokenGeneration,
+  handleGuestAgoraTokenGeneration,
   handleDeepgramTokenGeneration,
 } from "../controllers/liveClassControllers.js";
 import { simulateExternalSchoolApi } from "../controllers/webhookControllers.js";
@@ -16,6 +22,12 @@ router.get(
 );
 // Not idempotency-wrapped: a cached response would hand back an old token.
 router.get("/agora-token", protect, handleAgoraTokenGeneration);
+router.get(
+  "/guest-agora-token",
+  guestSessionIpLimiter,
+  guestStatusLimiter,
+  handleGuestAgoraTokenGeneration,
+);
 router.get(
   "/mock-school/verify",
   idempotencyMiddleware,

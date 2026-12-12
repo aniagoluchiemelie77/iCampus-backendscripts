@@ -7,18 +7,24 @@ export function prepareLectureData(data) {
   const processedData = { ...data };
 
   if (lectureType === 'Online') {
-    if (!courseId) {
-      throw new Error('Course ID is required to generate an Online lecture link.');
-    }
     if (!appLiveBaseUrl) {
       console.error('Environment variable APP_LIVE_BASE_URL is missing.');
       throw new Error('Server configuration error.');
     }
 
-    const randomHash = crypto.randomBytes(4).toString('hex');
     const baseUrl = appLiveBaseUrl.endsWith('/') ? appLiveBaseUrl : `${appLiveBaseUrl}/`;
-    
-    processedData.location = `${baseUrl}${courseId}/${randomHash}`;
+    if (courseId) {
+      const randomHash = crypto.randomBytes(4).toString('hex');
+      processedData.location = `${baseUrl}${courseId}/${randomHash}`;
+    } else {
+      if (!data.lectureId) {
+        throw new Error('A lecture ID is required to generate a meeting link.');
+      }
+      const guestQuery = data.guestInviteToken
+        ? `?guestInviteToken=${encodeURIComponent(data.guestInviteToken)}`
+        : '';
+      processedData.location = `${baseUrl}session/${encodeURIComponent(data.lectureId)}${guestQuery}`;
+    }
   }
 
   return processedData;

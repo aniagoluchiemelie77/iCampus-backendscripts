@@ -975,10 +975,18 @@ export const createQuickMeeting = async (req, res) => {
         .json({ success: false, message: "Unauthorized user identifier" });
     }
 
-    const preparedData =
-      typeof prepareLectureData === "function"
-        ? prepareLectureData(req.body)
-        : req.body;
+    const allowExternalGuests = req.body?.allowExternalGuests === true;
+    const meetingId = crypto.randomUUID();
+    const guestInviteToken = allowExternalGuests
+      ? crypto.randomBytes(32).toString("hex")
+      : null;
+    const preparedData = prepareLectureData({
+      ...req.body,
+      lectureType: "Online",
+      courseId: null,
+      lectureId: meetingId,
+      guestInviteToken,
+    });
     const {
       date,
       startTime: meetingStartTime,
@@ -993,6 +1001,10 @@ export const createQuickMeeting = async (req, res) => {
         .status(400)
         .json({ success: false, message: "Missing required meeting fields." });
     }
+    const invitationLink = location;
+    const storedLocation = allowExternalGuests
+      ? location.split("?")[0]
+      : location;
 
     const lecturesQuery = await Lectures.where("hostId", "==", hostId)
       .where("date", "==", date)
@@ -1020,10 +1032,6 @@ export const createQuickMeeting = async (req, res) => {
       });
     }
 
-    const meetingId =
-      typeof generateLectureId === "function"
-        ? generateLectureId(hostId, lectureType)
-        : `LEC-${Date.now()}`;
     const newMeeting = {
       id: meetingId,
       hostId,
@@ -1032,11 +1040,15 @@ export const createQuickMeeting = async (req, res) => {
       startTime: meetingStartTime,
       endTime,
       lectureType,
-      location,
+      location: storedLocation,
       status: "scheduled",
       isTaught: false,
       attendance: [],
       courseId: null,
+      allowExternalGuests,
+      guestInviteTokenHash: guestInviteToken
+        ? crypto.createHash("sha256").update(guestInviteToken).digest("hex")
+        : null,
       department: null,
       level: null,
       createdAt: new Date(),
@@ -1049,7 +1061,19 @@ export const createQuickMeeting = async (req, res) => {
     const responseBody = {
       success: true,
       message: "Meeting scheduled successfully",
-      meeting: newMeeting,
+      meeting: {
+        id: newMeeting.id,
+        hostId: newMeeting.hostId,
+        topicName: newMeeting.topicName,
+        date: newMeeting.date,
+        startTime: newMeeting.startTime,
+        endTime: newMeeting.endTime,
+        lectureType: newMeeting.lectureType,
+        location: invitationLink,
+        status: newMeeting.status,
+        courseId: null,
+        allowExternalGuests: newMeeting.allowExternalGuests,
+      },
     };
 
     res.status(200).json(responseBody);
@@ -1060,7 +1084,9 @@ export const createQuickMeeting = async (req, res) => {
         month: "long",
         day: "numeric",
       });
-      const notificationMessage = `Your online class session '${topicName}' is set for ${readableDate} at ${meetingStartTime}. Click here to join: ${location}`;
+      const notificationMessage = allowExternalGuests
+        ? `Your online class session '${topicName}' is set for ${readableDate} at ${meetingStartTime}. Copy the guest invitation link from the scheduling confirmation to share it.`
+        : `Your online class session '${topicName}' is set for ${readableDate} at ${meetingStartTime}. Click here to join: ${location}`;
 
       if (typeof createNotification === "function") {
         backgroundTasks.push(
@@ -1078,7 +1104,7 @@ export const createQuickMeeting = async (req, res) => {
             payload: {
               topicName,
               lectureId: meetingId,
-              location,
+              location: storedLocation,
               time: meetingStartTime,
               date: readableDate,
             },

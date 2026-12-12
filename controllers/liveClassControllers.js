@@ -1,4 +1,4 @@
-import { Lectures, Course } from "../tableDeclarations.js";
+import { Lectures, Course, MeetingGuestRequests } from "../tableDeclarations.js";
 import { admin } from "../config/firebaseAdmin.js";
 import { v4 as uuidv4 } from "uuid";
 import { generateNotificationId } from "../utils/idGenerator.js";
@@ -7,6 +7,7 @@ import { DeepgramClient } from "@deepgram/sdk";
 import { logControllerPerformance } from "../utils/eventLogger.js";
 import { setImmediate } from "timers";
 import agoraToken from "agora-token";
+import { resolveMeetingGuestToken } from "../utils/meetingGuestAuth.js";
 
 const { RtcTokenBuilder, RtcRole } = agoraToken;
 const AGORA_TOKEN_TTL_SECONDS = 3 * 60 * 60;
@@ -48,11 +49,11 @@ const updateLecture = async (lectureId, updates) => {
 const isSocketHost = (socket, lecture) =>
   !!socket.data?.user?.uid && socket.data.user.uid === lecture?.hostId;
 
-/** Host, a lecturer on the course, or an enrolled student. */
+/** The host, an enrolled course user, or an account attendee when guests are disabled. */
 const canJoinLecture = async (uid, lecture) => {
   if (!uid || !lecture) return false;
   if (lecture.hostId === uid) return true;
-  if (!lecture.courseId) return false;
+  if (!lecture.courseId) return lecture.allowExternalGuests !== true;
   const snap = await Course.where("courseId", "==", lecture.courseId).limit(1).get();
   if (snap.empty) return false;
   const course = snap.docs[0].data();
@@ -90,6 +91,7 @@ export async function broadcastAttendeeList(io, lectureId) {
         tier: profile.tier,
         organizationName: profile.organizationName || "",
         profilePic: profile.profilePic,
+        isExternalGuest: profile.isExternalGuest === true,
       });
     }
   });
@@ -608,8 +610,14 @@ export const registerChatHandlers = (io, socket) => {
     const action = "onlineClassSendMessage";
 
     try {
-      const { text, senderId, lectureId, username, profilePic } = payload || {};
-      if (!lectureId || !senderId || !text || !text.trim()) {
+      const { text, lectureId, username, profilePic } = payload || {};
+      if (
+        !lectureId ||
+        socket.lectureId !== lectureId ||
+        !socket.userProfile ||
+        !text ||
+        !text.trim()
+      ) {
         setImmediate(() => {
           logControllerPerformance(
             controllerName,
@@ -636,10 +644,11 @@ export const registerChatHandlers = (io, socket) => {
 
       const newComment = {
         id: uuidv4(),
-        // Trust the identity bound at join time over the payload.
-        userId: socket.userProfile?.uid || senderId,
-        username: username || "Anonymous User",
-        profilePic: sanitizedProfilePic,
+        userId: socket.userProfile.uid,
+        username: socket.userProfile.isExternalGuest
+          ? socket.userProfile.firstname
+          : username || socket.userProfile.firstname || "Anonymous User",
+        profilePic: socket.userProfile.isExternalGuest ? "" : sanitizedProfilePic,
         text: text.trim().slice(0, 1000),
         timestamp: new Date(),
         likes: 0,
@@ -821,7 +830,15 @@ export const registerStudentInteractionHandlers = (io, socket) => {
     const action = "studentWaveAction";
 
     try {
-      const { uid, firstname, profilePic, lectureId } = payload || {};
+      const guest = socket.data?.guest;
+      const { uid, firstname, profilePic, lectureId } = guest
+        ? {
+            uid: socket.userProfile?.uid,
+            firstname: socket.userProfile?.firstname,
+            profilePic: "",
+            lectureId: socket.lectureId,
+          }
+        : payload || {};
       if (!lectureId || !uid || !firstname) {
         setImmediate(() => {
           logControllerPerformance(
@@ -947,6 +964,7 @@ export const registerSpeakerTrackingHandlers = (io, socket) => {
   });
 
   socket.on("share_transcription_chunk", (payload) => {
+    if (socket.data?.guest) return;
     const { lectureId, speakerLabel, text } = payload || {};
     if (!lectureId) return;
     const lectureRoomId = `lecture_${lectureId}`;
@@ -968,8 +986,20 @@ export const registerAttendanceTrackingHandlers = (io, socket) => {
     try {
       const { lectureId } = payload || {};
       const authUser = socket.data?.user;
-      // Display fields may come from the client; the uid never does.
-      const user = authUser
+      const guest = socket.data?.guest;
+      // Display fields may come from the client; IDs come from verified credentials.
+      const user = guest
+        ? {
+            uid: guest.uid,
+            firstname: guest.displayName,
+            lastname: "",
+            username: guest.displayName,
+            tier: "free",
+            profilePic: [],
+            isExternalGuest: true,
+            guestId: guest.guestId,
+          }
+        : authUser
         ? {
             ...(payload?.user || {}),
             uid: authUser.uid,
@@ -1004,7 +1034,14 @@ export const registerAttendanceTrackingHandlers = (io, socket) => {
         reply({ ok: false, message: `This lecture is ${lecture.status}.` });
         return;
       }
-      if (!(await canJoinLecture(user.uid, lecture))) {
+      const guestIsAllowed =
+        guest?.lectureId === lecture.id &&
+        lecture.allowExternalGuests === true;
+      if (
+        guest
+          ? !guestIsAllowed
+          : !(await canJoinLecture(user.uid, lecture))
+      ) {
         reply({ ok: false, message: "You are not enrolled in this course." });
         return;
       }
@@ -1367,9 +1404,10 @@ export const registerStudentLifecycleHandlers = (io, socket) => {
     const action = "leaveOnlineLectureSession";
 
     try {
-      const { lectureId, user } = payload || {};
+      const { lectureId } = payload || {};
+      const user = socket.userProfile;
 
-      if (!lectureId || !user || !user.uid) {
+      if (!lectureId || socket.lectureId !== lectureId || !user?.uid) {
         setImmediate(() => {
           logControllerPerformance(
             controllerName,
@@ -1503,6 +1541,15 @@ export const registerPermissionRequestsHandlers = (io, socket) => {
       }
 
       const lectureRoomId = `lecture_${lectureId}`;
+      const targetSockets = await io.in(lectureRoomId).fetchSockets();
+      const targetGuestSocket = targetSockets.find(
+        (candidate) => candidate.data?.guest?.uid === targetUid,
+      );
+      if (targetGuestSocket?.data?.guest?.requestId) {
+        await MeetingGuestRequests.doc(
+          targetGuestSocket.data.guest.requestId,
+        ).update({ micAllowed: true });
+      }
 
       setImmediate(() => {
         logControllerPerformance(controllerName, action, startTime, "success");
@@ -1609,6 +1656,16 @@ export const registerMuteAllHandler = (io, socket) => {
       }
 
       const lectureRoomId = `lecture_${lectureId}`;
+      const guestRequests = await MeetingGuestRequests.where(
+        "lectureId",
+        "==",
+        lectureId,
+      ).get();
+      await Promise.all(
+        guestRequests.docs
+          .filter((guestRequest) => guestRequest.data().status === "approved")
+          .map((guestRequest) => guestRequest.ref.update({ micAllowed: false })),
+      );
 
       setImmediate(() => {
         logControllerPerformance(controllerName, action, startTime, "success");
@@ -1687,8 +1744,9 @@ export const handleAgoraTokenGeneration = async (req, res) => {
     const isHost =
       lecture.hostId === uid || (course?.lecturerIds || []).includes(uid);
     const isEnrolled = (course?.studentsEnrolled || []).includes(uid);
-    // Quick public meetings have no course: any signed-in user may join.
-    const isOpenMeeting = !lecture.courseId;
+    // Guest-enabled meetings require an approved guest token for non-hosts.
+    const isOpenMeeting =
+      !lecture.courseId && lecture.allowExternalGuests !== true;
     if (!isHost && !isEnrolled && !isOpenMeeting) {
       return res.status(403).json({
         success: false,
@@ -1729,6 +1787,64 @@ export const handleAgoraTokenGeneration = async (req, res) => {
       logControllerPerformance(controllerName, action, startTime, "error", error.message),
     );
     return res.status(500).json({ success: false, message: "Could not start the live connection." });
+  }
+};
+
+export const handleGuestAgoraTokenGeneration = async (req, res) => {
+  try {
+    const appId = process.env.AGORA_APP_ID;
+    const appCertificate = process.env.AGORA_APP_CERTIFICATE;
+    if (!appId || !appCertificate) {
+      return res.status(503).json({
+        success: false,
+        message: "Live classes are not configured on the server yet.",
+      });
+    }
+
+    const token = String(req.get("authorization") || "").replace(/^Bearer\s+/i, "");
+    const guest = await resolveMeetingGuestToken(token);
+    if (!guest) {
+      return res.status(401).json({ success: false, message: "Guest access is no longer valid." });
+    }
+    const lectureId = String(req.query.lectureId || "");
+    if (lectureId !== guest.lectureId) {
+      return res.status(403).json({ success: false, message: "Guest access is for another meeting." });
+    }
+
+    const { lecture } = guest;
+    const channel = agoraChannelFor(lecture.id);
+    const uid = agoraUidFor(guest.uid);
+    const requestRef = MeetingGuestRequests.doc(guest.requestId);
+    const requestSnapshot = await requestRef.get();
+    const canPublishAudio =
+      requestSnapshot.exists && requestSnapshot.data().micAllowed === true;
+    const guestTokenTtl = 120;
+    const agoraTokenValue = RtcTokenBuilder.buildTokenWithUid(
+      appId,
+      appCertificate,
+      channel,
+      uid,
+      canPublishAudio ? RtcRole.PUBLISHER : RtcRole.SUBSCRIBER,
+      guestTokenTtl,
+      guestTokenTtl,
+    );
+    return res.status(200).json({
+      success: true,
+      appId,
+      channel,
+      uid,
+      token: agoraTokenValue,
+      expiresIn: guestTokenTtl,
+      canPublishAudio,
+      isHost: false,
+      hostAgoraUid: agoraUidFor(lecture.hostId),
+    });
+  } catch (error) {
+    console.error("Guest Agora token error:", error.message);
+    return res.status(500).json({
+      success: false,
+      message: "Could not start the live connection.",
+    });
   }
 };
 

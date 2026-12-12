@@ -1,7 +1,8 @@
 import jwt from "jsonwebtoken";
 import admin from "firebase-admin";
 import { Admin } from "../tableDeclarations.js";
-import rateLimit from "express-rate-limit";
+import crypto from "crypto";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import multer from "multer";
 import path from "path";
 import { db } from "../config/firebaseAdmin.js";
@@ -195,6 +196,33 @@ export const authLimiter = rateLimit({
   message: {
     error:
       "Too many security-related attempts. Please try again in 15 minutes.",
+  },
+  validate: { xForwardedForHeader: false },
+});
+
+export const guestStatusLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 300,
+  keyGenerator: (req) => {
+    const token = String(req.get("authorization") || "").replace(/^Bearer\s+/i, "");
+    if (token.length >= 32 && token.length <= 2048) {
+      return crypto.createHash("sha256").update(token).digest("hex");
+    }
+    return ipKeyGenerator(req.ip);
+  },
+  message: {
+    success: false,
+    message: "Too many guest status checks. Please wait before trying again.",
+  },
+  validate: { xForwardedForHeader: false },
+});
+
+export const guestSessionIpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 25000,
+  message: {
+    success: false,
+    message: "Too many guest meeting requests. Please wait before trying again.",
   },
   validate: { xForwardedForHeader: false },
 });

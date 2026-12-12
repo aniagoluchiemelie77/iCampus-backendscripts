@@ -1,6 +1,8 @@
 import express from "express";
 import {
   authLimiter,
+  guestSessionIpLimiter,
+  guestStatusLimiter,
   protect,
   idempotencyMiddleware,
 } from "../middleware/auth.js";
@@ -72,6 +74,14 @@ import { upload } from "../middleware/auth.js";
 import { uploadCourseDetails } from "../controllers/classActions.js";
 import { initiateFlwCharge } from "../controllers/paymentController.js";
 import { requestAcademicSessionRecap } from "../controllers/academicRecapController.js";
+import {
+  requestMeetingGuestAccess,
+  getMeetingGuestRequestStatus,
+  getMeetingGuestInfo,
+  listMeetingGuestRequests,
+  decideMeetingGuestRequest,
+  removeMeetingGuest,
+} from "../controllers/meetingGuestControllers.js";
 import {
   createPaymentIntent,
   confirmPayment,
@@ -169,6 +179,38 @@ router.post(
   uploadCourseDetailsManually,
 );
 router.post("/online-classes/create", protect, createQuickMeeting);
+router.post(
+  "/online-classes/:lectureId/guest-requests",
+  authLimiter,
+  requestMeetingGuestAccess,
+);
+router.get(
+  "/online-classes/guest-requests/status",
+  guestSessionIpLimiter,
+  guestStatusLimiter,
+  getMeetingGuestRequestStatus,
+);
+router.get(
+  "/online-classes/guest-info",
+  guestSessionIpLimiter,
+  guestStatusLimiter,
+  getMeetingGuestInfo,
+);
+router.get(
+  "/online-classes/:lectureId/guest-requests",
+  protect,
+  listMeetingGuestRequests,
+);
+router.post(
+  "/online-classes/:lectureId/guest-requests/:requestId",
+  protect,
+  decideMeetingGuestRequest,
+);
+router.delete(
+  "/online-classes/:lectureId/guest-requests/:requestId",
+  protect,
+  removeMeetingGuest,
+);
 router.post(
   "/stations/register",
   protect,

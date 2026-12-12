@@ -2337,6 +2337,7 @@ export const createCourseAssignment = async (req, res) => {
       attachments: attachmentMetadata,
       uploadedAt,
       uploadedBy: lecturerName,
+      uploadedById: requesterUid,
       submissions: [],
     };
 
@@ -4637,6 +4638,7 @@ export const uploadCourseMaterial = async (req, res) => {
       resourceMimetype: file.mimetype || "application/octet-stream",
       uploadedAt,
       uploadedBy: lecturerName,
+      uploadedById: currentUserId,
       storagePath,
     };
 
