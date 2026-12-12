@@ -112,16 +112,39 @@ export const getReferenceImage = async (url) => {
 // ---------------------------------------------------------------------------
 // Gemini call
 // ---------------------------------------------------------------------------
-const FACE_RESULT_SCHEMA = {
+export const FACE_RESULT_SCHEMA = {
   type: "object",
   properties: {
     verified: { type: "boolean" },
     faceCount: { type: "integer" },
     lookingAtScreen: { type: "boolean" },
-    suspicious: { type: ["string", "null"] },
+    suspicious: { type: "string" },
     reason: { type: "string" },
   },
   required: ["verified", "faceCount", "lookingAtScreen", "reason"],
+};
+
+export const normalizeSelfieData = (value) => {
+  const raw = String(value ?? "")
+    .trim()
+    .replace(/^data:image\/(?:jpeg|jpg|png|webp|heic|heif);base64,/i, "");
+
+  if (!raw || raw.length > 8 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) {
+    return null;
+  }
+
+  if (raw.length % 4 !== 0) return null;
+
+  try {
+    const decoded = Buffer.from(raw, "base64");
+    if (decoded.length === 0 || decoded.toString("base64") !== raw) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+
+  return raw;
 };
 
 const callModel = (ai, model, contents, signal) =>

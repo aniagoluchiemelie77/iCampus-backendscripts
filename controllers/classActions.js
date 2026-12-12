@@ -49,7 +49,11 @@ import axios from "axios";
 import { logControllerPerformance } from "../utils/eventLogger.js";
 import { prepareLectureData } from "../utils/onlineClassLinkGenerator.js";
 import { setImmediate } from "timers";
-import { compareFaces, getReferenceImage } from "../utils/faceVerification.js";
+import {
+  compareFaces,
+  getReferenceImage,
+  normalizeSelfieData,
+} from "../utils/faceVerification.js";
 import {
   gradeSubmission,
   questionProblem,
@@ -2311,6 +2315,7 @@ export const createCourseAssignment = async (req, res) => {
         size:
           typeof attachment.size === "number" ? attachment.size : undefined,
       }));
+    const uploadedAt = new Date();
     const newAssignment = {
       assignmentId,
       title,
@@ -2330,12 +2335,14 @@ export const createCourseAssignment = async (req, res) => {
           ? [fileUrl.trim()]
           : [],
       attachments: attachmentMetadata,
+      uploadedAt,
+      uploadedBy: lecturerName,
       submissions: [],
     };
 
     const existingAssignments = course.assignments || [];
     const updatedAssignments = [...existingAssignments, newAssignment];
-    const now = new Date();
+    const now = uploadedAt;
     const formattedDate = new Date(dueDate).toLocaleDateString();
     const [studentsQuery] = await Promise.all([
       User.where("usertype", "==", "student")
@@ -3421,10 +3428,13 @@ export const compareStudentFacesWithGemini = async (req, res) => {
     }
 
     // Clients may send a data URI; Gemini expects raw base64.
-    const selfieData = String(selfieBase64).replace(
-      /^data:image\/\w+;base64,/,
-      "",
-    );
+    const selfieData = normalizeSelfieData(selfieBase64);
+    if (!selfieData) {
+      return res.status(400).json({
+        verified: false,
+        message: "The selfie image is invalid.",
+      });
+    }
 
     let reference;
     const refStart = Date.now();
@@ -4617,6 +4627,7 @@ export const uploadCourseMaterial = async (req, res) => {
       req.user?.username ||
       "Your lecturer";
 
+    const uploadedAt = new Date();
     const newResource = {
       resourceId: `res_${uuidv4()}`,
       resourceTitle:
@@ -4624,6 +4635,8 @@ export const uploadCourseMaterial = async (req, res) => {
       resourceUrl,
       resourceSize: file.size || 0,
       resourceMimetype: file.mimetype || "application/octet-stream",
+      uploadedAt,
+      uploadedBy: lecturerName,
       storagePath,
     };
 
@@ -4642,7 +4655,7 @@ export const uploadCourseMaterial = async (req, res) => {
     });
 
     const updatedResources = [...normalizedExisting, newResource];
-    const now = new Date();
+    const now = uploadedAt;
 
     await courseDocRef.update({
       resources: updatedResources,
