@@ -3407,6 +3407,7 @@ export const compareStudentFacesWithGemini = async (req, res) => {
     // the request: otherwise a student could send their own selfie's URL
     // as the "official" photo and always pass.
     const referenceUrl = req.user?.schoolAvatarUrl;
+    console.log("ReferenceUrl: ", referenceUrl);
     if (!selfieBase64) {
       logControllerPerformance(
         controllerName,
@@ -3430,6 +3431,7 @@ export const compareStudentFacesWithGemini = async (req, res) => {
 
     // Clients may send a data URI; Gemini expects raw base64.
     const selfieData = normalizeSelfieData(selfieBase64);
+    console.log("Normalized Selfie Data: ", selfieData);
     if (!selfieData) {
       return res.status(400).json({
         verified: false,
@@ -3441,6 +3443,7 @@ export const compareStudentFacesWithGemini = async (req, res) => {
     const refStart = Date.now();
     try {
       reference = await getReferenceImage(referenceUrl);
+      console.log("Reference Image Fetched");
     } catch (fetchError) {
       mark("ref", refStart);
       logTimings("ref_failed");
@@ -3460,8 +3463,12 @@ export const compareStudentFacesWithGemini = async (req, res) => {
       });
     }
     mark("ref", refStart);
-
+    console.log("Reference Image Fetched Successfully: ", reference);
     const aiStart = Date.now();
+    console.log("Starting Face Comparison with Gemini AI");
+    console.log("Selfie Data Length: ", selfieData.length);
+    console.log("Reference Data Length: ", reference.data.length);
+    console.log("Reference MimeType: ", reference.mimeType);
     const {
       result: validationResult,
       model,
@@ -3492,6 +3499,9 @@ export const compareStudentFacesWithGemini = async (req, res) => {
           : null,
       suspicious: validationResult.suspicious || null,
     };
+    console.log("Model: ", model);
+    console.log("Attempts: ", attempts);
+    console.log("Validation Result: ", validationResult);
 
     if (validationResult.verified === true) {
       setImmediate(() => {

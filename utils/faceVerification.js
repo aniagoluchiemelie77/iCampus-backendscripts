@@ -13,7 +13,16 @@
 // reference photo comes from the student's own record.
 import axios from "axios";
 import { geminiModel, isGeminiTransientError } from "./gemini.js";
+export const faceLog = (rid, step, data = {}) =>
+  console.log(`[FACE ${rid}] ${step}`, JSON.stringify(data));
 
+// First bytes of an image, as hex. ffd8ff=JPEG, 89504e47=PNG,
+// 52494646=RIFF/WebP, xxxxxxxx66747970=HEIC/AVIF ("ftyp")
+export const magicHex = (buf) => Buffer.from(buf).subarray(0, 12).toString("hex");
+
+export const safeHost = (url) => {
+  try { return new URL(url).host; } catch { return "invalid-url"; }
+};
 // ---------------------------------------------------------------------------
 // Settings (override in .env)
 // ---------------------------------------------------------------------------
