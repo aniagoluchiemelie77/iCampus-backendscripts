@@ -167,7 +167,9 @@ const callModel = (ai, model, contents, signal) =>
       mediaResolution: "MEDIA_RESOLUTION_MEDIUM",
       temperature: 0.1,
       maxOutputTokens: 200,
-      thinkingConfig: { thinkingBudget: 0 },
+      ...(/^gemini-2\.5-flash/.test(model)
+        ? { thinkingConfig: { thinkingBudget: 0 } }
+        : {}),
     },
   });
 
@@ -187,6 +189,7 @@ const parseResult = (response) => {
  */
 export const compareFaces = (ai, contents) =>
   new Promise((resolve, reject) => {
+    const t0 = Date.now(); 
     const models = faceModels();
     const controllers = [];
     const timers = [];
@@ -222,24 +225,27 @@ export const compareFaces = (ai, contents) =>
       timers.push(hedgeTimer);
 
       callModel(ai, model, contents, controller.signal)
-        .then((response) =>
-          finish(resolve, { result: parseResult(response), model, attempts: next }),
-        )
+        .then((response) => {
+          console.log(`[FACE] ${model} ok after ${Date.now() - t0}ms`);
+          finish(resolve, {
+            result: parseResult(response),
+            model,
+            attempts: next,
+          });
+        })
         .catch((error) => {
           running -= 1;
-          // Failing early launches the next model below instead.
           clearTimeout(hedgeTimer);
+          console.log(`[FACE] ${model} failed after ${Date.now() - t0}ms`, {
+            status: error.status,
+            aborted: controller.signal.aborted,
+            msg: String(error.message).slice(0, 200),
+          });
           if (settled) return;
           lastError = controller.signal.aborted
             ? Object.assign(new Error(`${model} timed out`), { status: 504 })
             : error;
-          // A bad image fails on every model; don't burn the others.
-          const retryable =
-            controller.signal.aborted ||
-            isGeminiTransientError(lastError) ||
-            lastError instanceof SyntaxError ||
-            /verdict|Empty face/.test(lastError?.message || "");
-          if (!retryable) return finish(reject, lastError);
+          // No early reject on 400: the problem may be specific to this model.
           launch();
           failIfDone();
         });
