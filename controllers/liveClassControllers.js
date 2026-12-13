@@ -610,7 +610,7 @@ export const registerChatHandlers = (io, socket) => {
     const action = "onlineClassSendMessage";
 
     try {
-      const { text, lectureId, username, profilePic } = payload || {};
+      const { text, lectureId } = payload || {};
       if (
         !lectureId ||
         socket.lectureId !== lectureId ||
@@ -634,21 +634,39 @@ export const registerChatHandlers = (io, socket) => {
         return;
       }
 
-      let sanitizedProfilePic = "";
-      if (Array.isArray(profilePic)) {
-        sanitizedProfilePic =
-          profilePic.length > 0 ? profilePic[profilePic.length - 1] : "";
-      } else if (typeof profilePic === "string") {
-        sanitizedProfilePic = profilePic;
-      }
+      const profilePic = socket.userProfile.profilePic;
+      const sanitizedProfilePic = Array.isArray(profilePic)
+        ? profilePic.at(-1) || ""
+        : typeof profilePic === "string"
+          ? profilePic
+          : "";
 
       const newComment = {
         id: uuidv4(),
         userId: socket.userProfile.uid,
         username: socket.userProfile.isExternalGuest
-          ? socket.userProfile.firstname
-          : username || socket.userProfile.firstname || "Anonymous User",
+          ? ""
+          : socket.userProfile.username || "",
+        firstName:
+          socket.userProfile.firstname || socket.userProfile.firstName || "",
+        lastName:
+          socket.userProfile.lastname || socket.userProfile.lastName || "",
+        displayName:
+          socket.userProfile.displayName ||
+          socket.userProfile.name ||
+          "",
         profilePic: socket.userProfile.isExternalGuest ? "" : sanitizedProfilePic,
+        tier: socket.userProfile.tier || "free",
+        isVerified: socket.userProfile.isVerified === true,
+        usertype: socket.isLectureHost
+          ? "lecturer"
+          : socket.userProfile.usertype || "otherUser",
+        role: socket.userProfile.isExternalGuest
+          ? "Guest"
+          : socket.isLectureHost
+            ? "Host"
+            : "Class participant",
+        isExternalGuest: socket.userProfile.isExternalGuest === true,
         text: text.trim().slice(0, 1000),
         timestamp: new Date(),
         likes: 0,

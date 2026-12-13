@@ -422,7 +422,6 @@ export const createAssessment = async (req, res) => {
   const controllerName = "createAssessmentController";
   const action = "createAssessment";
   try {
-    console.log("Create Assessment Action Ongoing...");
     const { courseId } = req.params;
     const {
       id,
@@ -462,11 +461,9 @@ export const createAssessment = async (req, res) => {
     // Only this course's lecturers may create or edit its assessments.
     const requesterUid = req.user?.uid || req.user?.id;
     if (!(await checkContentAuthorization(requesterUid, course))) {
-      return res
-        .status(403)
-        .json({
-          message: "Only this course's lecturers can manage its assessments.",
-        });
+      return res.status(403).json({
+        message: "Only this course's lecturers can manage its assessments.",
+      });
     }
 
     // The lecturer must supply a valid answer key for every question before
@@ -1681,8 +1678,7 @@ export const submitAssessment = async (req, res) => {
     }
     if (result.error === "assessment_window_closed") {
       return res.status(410).json({
-        message:
-          "The assessment deadline has passed. Submissions are closed.",
+        message: "The assessment deadline has passed. Submissions are closed.",
       });
     }
 
@@ -2220,7 +2216,6 @@ export const createCourseAssignment = async (req, res) => {
   const action = "createCourseAssignment";
 
   try {
-    console.log("Create Assignment Action Ongoing...");
     const { courseId } = req.params;
     const {
       title,
@@ -2279,9 +2274,7 @@ export const createCourseAssignment = async (req, res) => {
       ? req.body.attachments
       : [];
     const normalizedFileUrls = Array.isArray(fileUrls)
-      ? fileUrls.filter(
-          (url) => typeof url === "string" && url.trim(),
-        )
+      ? fileUrls.filter((url) => typeof url === "string" && url.trim())
       : typeof fileUrl === "string" && fileUrl.trim()
         ? [fileUrl.trim()]
         : [];
@@ -2290,9 +2283,7 @@ export const createCourseAssignment = async (req, res) => {
         ? suppliedAttachments
         : normalizedFileUrls.map((url) => ({
             url,
-            type: /\.(png|jpe?g|webp|gif|heic)$/i.test(url)
-              ? "image"
-              : "file",
+            type: /\.(png|jpe?g|webp|gif|heic)$/i.test(url) ? "image" : "file",
             fileName: "Assignment attachment",
           }))
     )
@@ -2304,16 +2295,14 @@ export const createCourseAssignment = async (req, res) => {
         url: attachment.url.trim(),
         type: attachment.type === "image" ? "image" : "file",
         fileName:
-          typeof attachment.fileName === "string" &&
-          attachment.fileName.trim()
+          typeof attachment.fileName === "string" && attachment.fileName.trim()
             ? attachment.fileName.trim()
             : "Assignment attachment",
         mimeType:
           typeof attachment.mimeType === "string"
             ? attachment.mimeType
             : undefined,
-        size:
-          typeof attachment.size === "number" ? attachment.size : undefined,
+        size: typeof attachment.size === "number" ? attachment.size : undefined,
       }));
     const uploadedAt = new Date();
     const newAssignment = {
@@ -2515,7 +2504,6 @@ export const uploadCourseDetailsManually = async (req, res) => {
   const controllerName = "uploadCourseDetailsManuallyController";
   const action = "uploadCourseDetailsManually";
   try {
-    console.log("Upload Courses Manually Ongoing.");
     const { courseTitle, courseCode, credits, semester, session } = req.body;
     const uid = req.user?.uid || req.user?.id;
     const usertype = req.user?.usertype;
@@ -2693,10 +2681,6 @@ export const handleUpcomingLectureRemindersCron = async () => {
         dueLectures.push({ doc, lecture, startsAt, minutesAway });
       }
     });
-
-    console.log(
-      `[CRON_ENGINE] ${lectureDocs.length} candidate lectures on ${dateKeys.join(", ")}; ${dueLectures.length} due for a reminder.`,
-    );
     if (dueLectures.length === 0) return;
 
     for (const { doc: lectureDoc, startsAt, minutesAway } of dueLectures) {
@@ -3164,12 +3148,10 @@ export const getCourseGradebook = async (req, res) => {
     // Grades are private to the course's lecturers (this was open to any
     // signed-in user).
     if (!(courseData.lecturerIds || []).includes(requesterUid)) {
-      return res
-        .status(403)
-        .json({
-          success: false,
-          message: "Only this course's lecturers can view its gradebook.",
-        });
+      return res.status(403).json({
+        success: false,
+        message: "Only this course's lecturers can view its gradebook.",
+      });
     }
     const studentsEnrolled = courseData.studentsEnrolled || [];
     const emptySummary = {
@@ -3295,8 +3277,7 @@ export const getCourseGradebook = async (req, res) => {
       const presentLectures = new Set(
         attendanceRecords
           .filter(
-            (r) =>
-              r.status === "Present" && heldLectureIds.has(r.lectureId),
+            (r) => r.status === "Present" && heldLectureIds.has(r.lectureId),
           )
           .map((r) => r.lectureId),
       );
@@ -3407,7 +3388,6 @@ export const compareStudentFacesWithGemini = async (req, res) => {
     // the request: otherwise a student could send their own selfie's URL
     // as the "official" photo and always pass.
     const referenceUrl = req.user?.schoolAvatarUrl;
-    console.log("ReferenceUrl: ", referenceUrl);
     if (!selfieBase64) {
       logControllerPerformance(
         controllerName,
@@ -3431,7 +3411,6 @@ export const compareStudentFacesWithGemini = async (req, res) => {
 
     // Clients may send a data URI; Gemini expects raw base64.
     const selfieData = normalizeSelfieData(selfieBase64);
-    console.log("Normalized Selfie Data: ", selfieData);
     if (!selfieData) {
       return res.status(400).json({
         verified: false,
@@ -3443,7 +3422,6 @@ export const compareStudentFacesWithGemini = async (req, res) => {
     const refStart = Date.now();
     try {
       reference = await getReferenceImage(referenceUrl);
-      console.log("Reference Image Fetched");
     } catch (fetchError) {
       mark("ref", refStart);
       logTimings("ref_failed");
@@ -3463,12 +3441,7 @@ export const compareStudentFacesWithGemini = async (req, res) => {
       });
     }
     mark("ref", refStart);
-    console.log("Reference Image Fetched Successfully: ", reference);
     const aiStart = Date.now();
-    console.log("Starting Face Comparison with Gemini AI");
-    console.log("Selfie Data Length: ", selfieData.length);
-    console.log("Reference Data Length: ", reference.data.length);
-    console.log("Reference MimeType: ", reference.mimeType);
     const {
       result: validationResult,
       model,
@@ -3499,9 +3472,6 @@ export const compareStudentFacesWithGemini = async (req, res) => {
           : null,
       suspicious: validationResult.suspicious || null,
     };
-    console.log("Model: ", model);
-    console.log("Attempts: ", attempts);
-    console.log("Validation Result: ", validationResult);
 
     if (validationResult.verified === true) {
       setImmediate(() => {
@@ -4078,7 +4048,6 @@ export const createCourseContent = async (req, res) => {
   const controllerName = "createCourseContentController";
   const action = "createCourseContent";
   try {
-    console.log("Create Course Outline Action Ongoing...");
     const { courseId } = req.params;
     const { topic, lectureId } = req.body;
     const requesterUid = req.user?.uid || req.user?.id;
@@ -4199,7 +4168,6 @@ export const createCourseContent = async (req, res) => {
   }
 };
 export const extractCourseContentFromImage = async (req, res) => {
-  console.log("Course Extraction Ongoing...");
   const startTime = Date.now();
   const controllerName = "extractCourseContentFromImageController";
   const action = "extractCourseContentFromImage";
@@ -4551,7 +4519,6 @@ export const createLectureSchedule = async (req, res) => {
   }
 };
 export const uploadCourseMaterial = async (req, res) => {
-  console.log("Upload Course Material Action Ongoing...");
   const startTime = Date.now();
   const controllerName = "uploadCourseMaterialController";
   const action = "uploadCourseMaterial";
@@ -4641,8 +4608,7 @@ export const uploadCourseMaterial = async (req, res) => {
     const uploadedAt = new Date();
     const newResource = {
       resourceId: `res_${uuidv4()}`,
-      resourceTitle:
-        resourceTitle || file.originalname || "Untitled Document",
+      resourceTitle: resourceTitle || file.originalname || "Untitled Document",
       resourceUrl,
       resourceSize: file.size || 0,
       resourceMimetype: file.mimetype || "application/octet-stream",
@@ -4743,7 +4709,10 @@ export const uploadCourseMaterial = async (req, res) => {
       try {
         await bucket.del(uploadedPath);
       } catch (cleanupError) {
-        console.error("Could not clean up failed course material upload:", cleanupError);
+        console.error(
+          "Could not clean up failed course material upload:",
+          cleanupError,
+        );
       }
     }
     console.error("Backend Upload Sync Error:", errorMessage);
