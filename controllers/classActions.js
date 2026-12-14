@@ -1,5 +1,6 @@
 import { storage, db } from "../config/firebaseAdmin.js";
 import { issueIdentityProof } from "../utils/attendanceSecurity.js";
+import { assessProctoring } from "../utils/assessmentProctoring.js";
 import {
   formatLectureClock,
   formatLectureDateTime,
@@ -1572,33 +1573,20 @@ export const submitAssessment = async (req, res) => {
       }
 
       const rawSelfieStatus = proctoringData?.entrySelfieUrl || "";
-      const isImpersonator = rawSelfieStatus.startsWith("FRAUD_BLOCKED");
-      const isTabFlagged = (proctoringData?.tabSwitchCount || 0) >= 3;
-      // Random mid-test snapshots: a repeated mismatch or anyone else in
-      // frame needs a lecturer's review (the score stands until they decide).
-      const randomMismatches = Number(proctoringData?.identityMismatches) || 0;
-      const multipleFaceCount = Number(proctoringData?.multipleFaceCount) || 0;
-      const needsIdentityReview =
-        randomMismatches >= 2 || multipleFaceCount >= 1;
-      const isFlagged = isImpersonator || isTabFlagged || needsIdentityReview;
-      const flagReasons = [
-        isImpersonator && "Final identity check failed",
-        isTabFlagged && "Left the test 3 or more times",
-        randomMismatches >= 2 &&
-          `${randomMismatches} random identity checks did not match`,
-        multipleFaceCount >= 1 && "Another person appeared on camera",
-      ].filter(Boolean);
+      const proctoring = assessProctoring(proctoringData);
+      const {
+        identityBlocked,
+        isFlagged,
+        flagReasons,
+        identityMismatches,
+        multipleFaceCount,
+        lookAwayCount,
+        totalStrikes,
+        tabSwitchCount,
+        verificationStatus,
+      } = proctoring;
       const clip = (list, max) =>
         Array.isArray(list) ? list.slice(0, max) : [];
-      let verificationStatus = "Verified";
-
-      if (isImpersonator) {
-        verificationStatus = "Impersonation_Detected";
-      } else if (rawSelfieStatus.includes("Skipped")) {
-        verificationStatus = "Skipped_No_Avatar";
-      } else if (!rawSelfieStatus || rawSelfieStatus.includes("Failed")) {
-        verificationStatus = "Unverified_Camera_Failure";
-      }
 
       const matricNumber = studentUser?.matricNumber || "N/A";
       const customSubmissionId = generateSubmissionId(testId, matricNumber);
@@ -1619,18 +1607,18 @@ export const submitAssessment = async (req, res) => {
         studentId: currentUserId,
         isFlagged: isFlagged,
         flagReasons,
-        score: isImpersonator ? 0 : grading.score,
+        score: identityBlocked ? 0 : grading.score,
         proctoringData: {
           deviceId: proctoringData?.deviceId || "Unknown",
           entrySelfieUrl: rawSelfieStatus,
-          tabSwitchCount: proctoringData?.tabSwitchCount || 0,
-          totalStrikes: Number(proctoringData?.totalStrikes) || 0,
+          tabSwitchCount,
+          totalStrikes,
           // Metadata only (no images); capped to keep documents small.
           interruptions: clip(proctoringData?.interruptions, 50),
           snapshots: clip(proctoringData?.snapshots, 30),
-          identityMismatches: randomMismatches,
+          identityMismatches,
           multipleFaceCount,
-          lookAwayCount: Number(proctoringData?.lookAwayCount) || 0,
+          lookAwayCount,
         },
         createdAt: new Date(),
       };
@@ -1638,7 +1626,7 @@ export const submitAssessment = async (req, res) => {
       const newSubRef = TestSubmission.doc();
       transaction.set(newSubRef, newSubmissionData);
 
-      if (!isImpersonator && userDocRef && studentUser) {
+      if (!identityBlocked && userDocRef && studentUser) {
         const completedTests = studentUser.completedTests || [];
         const updatedCompletedTests = completedTests.includes(testId)
           ? completedTests
@@ -1655,7 +1643,7 @@ export const submitAssessment = async (req, res) => {
 
       return {
         success: true,
-        isImpersonator,
+        identityBlocked,
         isFlagged,
         customSubmissionId,
         test,
@@ -1682,7 +1670,12 @@ export const submitAssessment = async (req, res) => {
       });
     }
 
-    const { isImpersonator, isFlagged, customSubmissionId, test } = result;
+    const {
+      identityBlocked,
+      isFlagged,
+      customSubmissionId,
+      test,
+    } = result;
     // Classmates may still be sitting the test, so correct answers are only
     // shown once its window has closed; before that, just right/wrong.
     const windowEnd = new Date(
@@ -1690,16 +1683,16 @@ export const submitAssessment = async (req, res) => {
     ).getTime();
     const revealAnswers = windowEnd > 0 && Date.now() > windowEnd;
     res.status(200).json({
-      success: !isImpersonator,
-      message: isImpersonator
+      success: !identityBlocked,
+      message: identityBlocked
         ? "Submission rejected due to high-risk validation failure."
         : "Test submitted and graded successfully.",
       submissionId: customSubmissionId,
       flagged: isFlagged,
       result: {
-        score: isImpersonator ? 0 : grading.score,
+        score: identityBlocked ? 0 : grading.score,
         total: grading.total,
-        correct: isImpersonator ? 0 : grading.correct,
+        correct: identityBlocked ? 0 : grading.correct,
         answersRevealed: revealAnswers,
         answers: grading.gradedAnswers.map(
           ({ correctAnswer, aiScore, ...a }) =>
@@ -1716,11 +1709,11 @@ export const submitAssessment = async (req, res) => {
           recipientEmail: req.user?.email,
           sendEmail: !!req.user?.email,
           category: "academic",
-          actionType: isImpersonator ? "TEST_FRAUD_BLOCKED" : "TEST_SUBMITTED",
-          title: isImpersonator
+          actionType: identityBlocked ? "TEST_FRAUD_BLOCKED" : "TEST_SUBMITTED",
+          title: identityBlocked
             ? "Submission Flagged!"
             : "Assessment Submitted!",
-          message: isImpersonator
+          message: identityBlocked
             ? `Your submission for "${test?.title || "the assessment"}" failed biometric verification. System security response logs have been populated.`
             : `Your submission for "${test?.title || "the assessment"}" has been received successfully.`,
           payload: {
@@ -1728,7 +1721,7 @@ export const submitAssessment = async (req, res) => {
             testId,
             submissionId: customSubmissionId,
             isFlagged,
-            actionEnforced: isImpersonator ? "SCORE_NULLIFIED" : "RECORDED",
+            actionEnforced: identityBlocked ? "SCORE_NULLIFIED" : "RECORDED",
             title: test?.title,
           },
           entityId: testId,
