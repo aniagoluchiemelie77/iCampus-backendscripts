@@ -4561,7 +4561,6 @@ export const uploadCourseMaterial = async (req, res) => {
   let uploadedPath;
   try {
     const { courseId } = req.params;
-    const { resourceTitle } = req.body ?? {};
     const file = req.file;
     const currentUserId = req.user?.uid || req.user?.id;
 
@@ -4614,6 +4613,10 @@ export const uploadCourseMaterial = async (req, res) => {
     const safeFileName = (file.originalname || "course-material")
       .replace(/[^\w.-]/g, "_")
       .slice(-160);
+    const resourceTitle =
+      typeof req.body?.resourceTitle === "string"
+        ? req.body.resourceTitle.trim().slice(0, 200)
+        : "";
     const storagePath = `course-materials/${crypto.randomUUID()}-${safeFileName}`;
     bucket = Bucket.fromEnv();
     uploadedPath = storagePath;

@@ -103,7 +103,18 @@ router.post(
   "/courses/uploadMaterial/:courseId",
   protect,
   idempotencyMiddleware,
-  courseMaterialUpload.single("file"),
+  (req, res, next) => {
+    courseMaterialUpload.single("file")(req, res, (error) => {
+      if (!error) return next();
+      const status = error.code === "LIMIT_FILE_SIZE" ? 413 : 400;
+      return res.status(status).json({
+        message:
+          error.code === "LIMIT_FILE_SIZE"
+            ? "File is too large. Upload a file under 15 MB."
+            : error.message || "Invalid course material file.",
+      });
+    });
+  },
   uploadCourseMaterial,
 );
 router.delete(
