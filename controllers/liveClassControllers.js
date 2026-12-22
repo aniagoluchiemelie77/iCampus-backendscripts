@@ -1111,6 +1111,23 @@ export const registerAttendanceTrackingHandlers = (io, socket) => {
     }
   });
 
+  // Re-send the room snapshot after admission. This closes a race where a
+  // client mounts its listener just after the join broadcast has already gone out.
+  socket.on("get_attendee_list", async (payload) => {
+    const lectureId = payload?.lectureId;
+    if (
+      !lectureId ||
+      socket.lectureId !== lectureId ||
+      !socket.rooms.has(`lecture_${lectureId}`)
+    ) {
+      return socket.emit("error_response", {
+        action: "get_attendee_list",
+        message: "Join the lecture first.",
+      });
+    }
+    await broadcastAttendeeList(io, lectureId);
+  });
+
   socket.on("disconnect", async () => {
     try {
       const cachedSession = activeClassroomConnections.get(socket.id);
