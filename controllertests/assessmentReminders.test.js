@@ -1,5 +1,6 @@
 import {
   assessmentAccessState,
+  assessmentSubmissionDeadline,
   assessmentReminderText,
   dueAssessmentReminders,
 } from "../utils/assessmentReminders.js";
@@ -38,6 +39,26 @@ describe("dueAssessmentReminders", () => {
       expect(assessmentAccessState(assessment, new Date("2026-12-11T12:15:00Z"))).toBe("open");
       expect(assessmentAccessState(assessment, new Date("2026-12-11T12:15:01Z"))).toBe("late");
       expect(assessmentAccessState(assessment, dueDate)).toBe("closed");
+    });
+  });
+
+  describe("assessmentSubmissionDeadline", () => {
+    test("uses the earlier of duration and absolute deadline", () => {
+      const started = new Date("2026-12-11T12:00:00Z");
+      const assessment = {
+        duration: 30,
+        dueDate: "2026-12-11T12:20:00Z",
+      };
+
+      expect(
+        assessmentSubmissionDeadline(assessment, started).toISOString(),
+      ).toBe("2026-12-11T12:20:00.000Z");
+      expect(
+        assessmentSubmissionDeadline(
+          { duration: 30, dueDate: "2027-12-11T12:20:00Z" },
+          started,
+        ).toISOString(),
+      ).toBe("2026-12-11T12:31:00.000Z");
     });
   });
 

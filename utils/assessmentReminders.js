@@ -11,6 +11,20 @@ const MINUTE = 60000;
 export const assessmentDeadline = (assessment) =>
   toDate(assessment.endTime) || toDate(assessment.dueDate);
 
+export const assessmentSubmissionDeadline = (assessment, startedAt) => {
+  const absoluteDeadline = assessmentDeadline(assessment);
+  const started = toDate(startedAt);
+  const durationMinutes = Number(assessment.duration) || 0;
+  if (!started || durationMinutes <= 0) return absoluteDeadline;
+
+  const durationDeadline = new Date(
+    started.getTime() + durationMinutes * MINUTE + 60 * 1000,
+  );
+  return absoluteDeadline
+    ? new Date(Math.min(durationDeadline.getTime(), absoluteDeadline.getTime()))
+    : durationDeadline;
+};
+
 export const assessmentAccessState = (assessment, now = new Date()) => {
   if (assessment.isPublished !== true) return "unavailable";
   const start = toDate(assessment.scheduledStart);

@@ -16,6 +16,7 @@ import {
   REMINDER_LEAD_MINUTES,
   assessmentAccessState,
   assessmentDeadline,
+  assessmentSubmissionDeadline,
   assessmentReminderText,
   dueAssessmentReminders,
 } from "../utils/assessmentReminders.js";
@@ -1546,6 +1547,29 @@ export const submitAssessment = async (req, res) => {
             : "The assessment is no longer available to start.",
       });
     }
+    const submittedStart = req.body.startTime
+      ? new Date(req.body.startTime)
+      : null;
+    if (
+      req.body.startTime &&
+      (!submittedStart || !Number.isFinite(submittedStart.getTime()))
+    ) {
+      return res.status(400).json({
+        message: "The assessment start time is invalid.",
+      });
+    }
+    if (
+      submittedStart &&
+      Number.isFinite(submittedStart.getTime()) &&
+      (submittedStart.getTime() > Date.now() + 60 * 1000 ||
+        (assessmentSubmissionDeadline(storedTest, submittedStart) &&
+          new Date() >
+            assessmentSubmissionDeadline(storedTest, submittedStart)))
+    ) {
+      return res.status(410).json({
+        message: "The assessment time limit has expired.",
+      });
+    }
     const grading = await gradeSubmission(storedTest, answers, { ai });
 
     const result = await db.runTransaction(async (transaction) => {
@@ -1570,6 +1594,19 @@ export const submitAssessment = async (req, res) => {
       const test = testQuery.empty ? null : testQuery.docs[0].data();
       if (!test || assessmentAccessState(test, new Date()) !== "open") {
         return { error: "assessment_window_closed" };
+      }
+      const startTime = req.body.startTime
+        ? new Date(req.body.startTime)
+        : null;
+      const submissionDeadline =
+        startTime && Number.isFinite(startTime.getTime())
+          ? assessmentSubmissionDeadline(test, startTime)
+          : null;
+      if (
+        submissionDeadline &&
+        new Date() > submissionDeadline
+      ) {
+        return { error: "assessment_time_expired" };
       }
 
       const rawSelfieStatus = proctoringData?.entrySelfieUrl || "";
@@ -1667,6 +1704,11 @@ export const submitAssessment = async (req, res) => {
     if (result.error === "assessment_window_closed") {
       return res.status(410).json({
         message: "The assessment deadline has passed. Submissions are closed.",
+      });
+    }
+    if (result.error === "assessment_time_expired") {
+      return res.status(410).json({
+        message: "The assessment time limit has expired.",
       });
     }
 
