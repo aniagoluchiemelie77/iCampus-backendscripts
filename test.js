@@ -1,70 +1,74 @@
 import bcrypt from "bcrypt";
 import {db} from './config/firebaseAdmin.js';
-import {Admin} from './tableDeclarations.js'
+import { User } from "./tableDeclarations.js";
 
 async function seedAdmins() {
-  const rawAdminsData = [
+  const rawUserData = [
     {
-      uid: "adm_audit_94827361",
-      firstname: "Dr. Philip",
-      lastname: "Morgan",
-      organizationName: "Morgan Accounting and Audit Ltd",
-      email: "audit@morganaccounting.io",
-      password: "morganTheAuditor001",
-      adminType: "finance",
-      invitedBy: "sup_admin_001",
+      headline: "CODM Gamer | Q/A Engineer | Student",
+      uid: "test-student-001",
+      bio: "300 level student interested in game development and quality assurance.",
+      subaccountId: null,
+      tier: "free",
+      usertype: "student",
       profilePic: [
-        "https://res.cloudinary.com/dbdw3zftx/image/upload/v1769094810/startimage3_qolym4.jpg",
+        "https://res.cloudinary.com/dbdw3zftx/image/upload/v1749840164/uploads/muns.jpg",
       ],
-      providerId: "password",
-      country: "Nigeria",
-      isVerified: true,
-      lastAccessed: new Date("2026-10-29T20:48:00.000Z"),
-      sessions: [],
-      createdAt: new Date("2026-10-01T10:00:00.000Z"),
-    },
-    {
-      uid: "adm_support_11223344",
-      firstname: "Julius",
-      lastname: "Werner",
-      organizationName: "iCampus Technologies Ltd",
-      email: "juliuswerner20@gmail.com",
-      password: "supportStaffiCampus01",
-      adminType: "support",
-      invitedBy: "sup_admin_001",
-      profilePic: [
-        "https://res.cloudinary.com/dbdw3zftx/image/upload/v1749840221/uploads/para%20el%202024%20se%20viene%20este%20futuro.jpg",
+      schoolCode: "FUPRE001",
+      username: "chidi_dev",
+      firstname: "Chidi",
+      lastname: "Okafor",
+      schoolName: "Federal University of Petroleum Resources, Effurun",
+      email: "chidi.okafor@example.com",
+      coursesEnrolled: [
+        "CRSE-PROD0414-260828",
+        "CRSE-RESE0320-261003",
+        "CRSE-ENGI0321-261005",
+        "CRSE-FLUI0215-261009",
       ],
+      password: "Test@1234",
       providerId: "password",
+      department: "Petroleum Engineering",
+      createdAt: new Date("2026-12-23T22:30:00Z"),
       country: "Nigeria",
+      currencyCode: "NGN",
+      current_level: "300",
+      matricNumber: "COET/9496/2021",
       isVerified: true,
-      lastAccessed: new Date("2026-10-28T14:30:00.000Z"),
+      verificationToken: null,
+      isStillInSchool: true,
+      twoFactorEnabled: true,
+      suspiciousActivity: [],
+      skills: ["JavaScript", "React"],
+      recoveryEmails: [
+        { email: "chidi.backup@example.com", isVerified: false },
+      ],
+      personaInquiryId: null,
       sessions: [],
-      createdAt: new Date("2026-10-02T11:15:00.000Z"),
     },
   ];
 
   try {
     const batch = db.batch();
 
-    for (const admin of rawAdminsData) {
+    for (const user of rawUserData) {
       // Hash the password securely
-      const hashedPassword = await bcrypt.hash(admin.password, 10);
+      const hashedPassword = await bcrypt.hash(user.password, 10);
 
-      // Use the admin's 'uid' as the document ID in Firestore
-      const docRef = Admin.doc(admin.uid);
+      // Use the user's 'uid' as the document ID in Firestore
+      const docRef = User.doc(user.uid);
 
       batch.set(docRef, {
-        ...admin,
-        password: hashedPassword
+        ...user,
+        password: hashedPassword,
       });
     }
 
     // Commit the batch operation to Firestore
     await batch.commit();
-    console.log("Success! Seeded all 4 admin documents into Firestore.");
+    console.log("Success! Seeded all 4 user documents into Firestore.");
   } catch (error) {
-    console.error("Failed to seed admin collection:", error);
+    console.error("Failed to seed user collection:", error);
   }
 }
 seedAdmins();

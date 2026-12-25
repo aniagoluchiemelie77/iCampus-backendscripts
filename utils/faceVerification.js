@@ -43,7 +43,12 @@ export const faceModels = () => {
     ...new Set([
       ...(configured?.length
         ? configured
-        : ["gemini-2.5-flash-lite", "gemini-2.5-flash"]),
+        : [
+            "gemini-2.0-flash-lite",
+            "gemini-2.0-flash",
+            "gemini-2.5-flash-lite",
+            "gemini-2.5-flash",
+          ]),
       geminiModel(),
     ]),
   ];

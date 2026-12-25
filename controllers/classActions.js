@@ -4705,7 +4705,6 @@ export const uploadCourseMaterial = async (req, res) => {
                 courseTitle: course.courseTitle || course.title,
                 course,
                 fileName,
-                materialUrl: resourceUrl,
                 lecturerName,
                 uploadedAt: now.toISOString(),
                 attachments: [
