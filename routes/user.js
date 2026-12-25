@@ -1,4 +1,5 @@
 import express from "express";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import {
   authLimiter,
   guestSessionIpLimiter,
@@ -99,7 +100,19 @@ router.patch(
 );
 router.get("/lectures/ongoing", protect, fetchOngoingLectures);
 router.get("/exceptions", protect, fetchLectureExceptions);
-router.post("/ai/chat", protect, aiChat);
+const aiChatLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 20,
+  keyGenerator: (req) => req.user?.uid || ipKeyGenerator(req.ip),
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: {
+    success: false,
+    error:
+      "This AI chat session has reached 20 messages per hour. Assessment extraction and identity verification remain available.",
+  },
+});
+router.post("/ai/chat", protect, aiChatLimiter, aiChat);
 router.post("/fcm-token", protect, idempotencyMiddleware, saveFcmToken);
 router.get("/check-account-state", protect, checkAccountState);
 router.get("/search", protect, searchUserUsingUidOrNameQuery);

@@ -4,7 +4,7 @@ import { GoogleGenAI } from "@google/genai";
 import { admin } from "../config/firebaseAdmin.js";
 import { fetchExchangeRates } from "../utils/currency.js";
 import {
-  generateGeminiContent,
+  generateCriticalGeminiContent,
   isGeminiQuotaError,
   GEMINI_BUSY_MESSAGE,
 } from "../utils/gemini.js";
@@ -186,7 +186,7 @@ export const extractAssessmentQuestions = async (req, res) => {
   parts.push({ text: ASSESSMENT_EXTRACTION_PROMPT });
 
   try {
-    const response = await generateGeminiContent(ai, {
+    const response = await generateCriticalGeminiContent(ai, {
       contents: [{ role: "user", parts }],
       config: {
         responseMimeType: "application/json",

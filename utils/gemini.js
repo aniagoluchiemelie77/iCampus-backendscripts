@@ -24,6 +24,43 @@ export const geminiModels = () => {
   ];
 };
 
+// Chat is useful but lower priority than assessment extraction and face
+// verification. Keep it on smaller/faster model slots and let critical flows
+// use independent model ordering.
+export const geminiChatModels = () => {
+  const configured = process.env.CHAT_GEMINI_MODELS
+    ?.split(",")
+    .map((model) => model.trim())
+    .filter(Boolean);
+  return [
+    ...new Set([
+      ...(configured || []),
+      "gemini-2.5-flash-lite",
+      "gemini-2.0-flash-lite",
+      "gemini-2.0-flash",
+      "gemini-2.5-flash",
+      geminiModel(),
+    ]),
+  ];
+};
+
+export const geminiCriticalModels = () => {
+  const configured = process.env.CRITICAL_GEMINI_MODELS
+    ?.split(",")
+    .map((model) => model.trim())
+    .filter(Boolean);
+  return [
+    ...new Set([
+      ...(configured || []),
+      "gemini-2.5-flash-lite",
+      "gemini-2.0-flash-lite",
+      "gemini-2.0-flash",
+      "gemini-2.5-flash",
+      geminiModel(),
+    ]),
+  ];
+};
+
 export const isGeminiUnavailableError = (error) =>
   error?.status === 503 ||
   error?.status === 502 ||
@@ -67,6 +104,13 @@ export const withGeminiRetry = async (
 export const generateGeminiContent = async (ai, request) =>
   withGeminiRetry(async (attempt) => {
     const models = geminiModels();
+    const model = models[Math.min(attempt, models.length - 1)];
+    return ai.models.generateContent({ ...request, model });
+  });
+
+export const generateCriticalGeminiContent = async (ai, request) =>
+  withGeminiRetry(async (attempt) => {
+    const models = geminiCriticalModels();
     const model = models[Math.min(attempt, models.length - 1)];
     return ai.models.generateContent({ ...request, model });
   });

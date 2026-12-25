@@ -54,7 +54,7 @@ import { canViewPost, enrichPosts } from "../utils/postPipeline.js";
 import { buildChatSystemInstruction } from "../utils/aiPrompts.js";
 import {
   geminiModel,
-  geminiModels,
+  geminiChatModels,
   isGeminiQuotaError,
   isGeminiUnavailableError,
   withGeminiRetry,
@@ -1317,7 +1317,7 @@ export const aiChat = async (req, res) => {
     }
 
     const result = await withGeminiRetry(async (attempt) => {
-      const models = geminiModels();
+      const models = geminiChatModels();
       const chat = ai.chats.create({
         model: models[attempt % models.length],
         history: formattedHistory,
