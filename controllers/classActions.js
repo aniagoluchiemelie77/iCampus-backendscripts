@@ -4353,7 +4353,6 @@ export const createLectureSchedule = async (req, res) => {
     const preparedData = prepareLectureData(req.body);
     const {
       date,
-      repeatWeeks,
       startTime: lectureStartTime,
       endTime,
       location,
@@ -4363,7 +4362,7 @@ export const createLectureSchedule = async (req, res) => {
     } = preparedData;
 
     const lecturerUid = req.user?.uid || req.user?.id;
-    const finalPayload = req.body;
+    const { repeatWeeks: _ignoredRepeatWeeks, ...finalPayload } = req.body;
     const datesToCheck = [];
 
     const courseQuery = await Course.where("courseId", "==", courseId)
@@ -4399,11 +4398,7 @@ export const createLectureSchedule = async (req, res) => {
       });
     }
 
-    for (let i = 0; i < (repeatWeeks || 1); i++) {
-      const nextDate = new Date(date);
-      nextDate.setDate(nextDate.getDate() + i * 7);
-      datesToCheck.push(nextDate.toISOString().split("T")[0]);
-    }
+    datesToCheck.push(new Date(date).toISOString().split("T")[0]);
 
     const existingLecturesQuery = await Lectures.where(
       "date",
@@ -4448,7 +4443,6 @@ export const createLectureSchedule = async (req, res) => {
     const now = new Date();
     const batch = db.batch();
     const createdLecturesList = [];
-    // Week 1's real start/end; every repeat is the same time N weeks later.
     const firstStart = resolveLectureTime(
       { date: datesToCheck[0], startTime: lectureStartTime },
       "start",
@@ -4458,14 +4452,11 @@ export const createLectureSchedule = async (req, res) => {
       "end",
     );
 
-    datesToCheck.forEach((d, weekIndex) => {
+    datesToCheck.forEach((d) => {
       const lectureId = generateLectureId(courseId, lectureType);
       const lectureRef = Lectures.doc(lectureId);
-      const shift = weekIndex * 7 * 24 * 60 * 60 * 1000;
-      const startAt = firstStart
-        ? new Date(firstStart.getTime() + shift)
-        : null;
-      const endAt = firstEnd ? new Date(firstEnd.getTime() + shift) : null;
+      const startAt = firstStart;
+      const endAt = firstEnd;
       const newLectureData = {
         ...finalPayload,
         ...(startAt && { startTime: startAt.toISOString(), startAt }),
@@ -4515,10 +4506,7 @@ export const createLectureSchedule = async (req, res) => {
                 lectureType: lectureType,
                 location: location,
                 time: lectureStartTime,
-                date:
-                  datesToCheck.length > 1
-                    ? `${datesToCheck[0]} (Repeats for ${repeatWeeks} weeks)`
-                    : datesToCheck[0],
+                date: datesToCheck[0],
               },
               entityId: createdLecturesList[0].id,
               entityType: "lecture",

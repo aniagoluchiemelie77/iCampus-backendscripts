@@ -3,7 +3,6 @@ import { admin } from "../config/firebaseAdmin.js";
 import { v4 as uuidv4 } from "uuid";
 import { generateNotificationId } from "../utils/idGenerator.js";
 import { createNotification } from "../services/notification.js";
-import { DeepgramClient } from "@deepgram/sdk";
 import { logControllerPerformance } from "../utils/eventLogger.js";
 import { setImmediate } from "timers";
 import agoraToken from "agora-token";
@@ -66,13 +65,6 @@ const canJoinLecture = async (uid, lecture) => {
 const getHostSockets = async (io, lectureId) => {
   const sockets = await io.in(`lecture_${lectureId}`).fetchSockets();
   return sockets.filter((s) => s.isLectureHost && s.lectureId === lectureId);
-};
-
-export const generateDeepgramToken = async () => {
-  // Short-lived (60s) token: it only needs to outlive the WebSocket handshake.
-  const deepgram = new DeepgramClient({ apiKey: process.env.DEEPGRAM_API_KEY });
-  const grant = await deepgram.auth.v1.tokens.grant({ ttl_seconds: 60 });
-  return grant.access_token;
 };
 
 export async function broadcastAttendeeList(io, lectureId) {
@@ -981,16 +973,6 @@ export const registerSpeakerTrackingHandlers = (io, socket) => {
     }
   });
 
-  socket.on("share_transcription_chunk", (payload) => {
-    if (socket.data?.guest) return;
-    const { lectureId, speakerLabel, text } = payload || {};
-    if (!lectureId) return;
-    const lectureRoomId = `lecture_${lectureId}`;
-    socket.to(lectureRoomId).emit("share_transcription_chunk", {
-      speakerLabel,
-      text,
-    });
-  });
 };
 export const registerAttendanceTrackingHandlers = (io, socket) => {
   // `ack` lets clients wait until they are in the room (and know their role)
@@ -1883,67 +1865,6 @@ export const handleGuestAgoraTokenGeneration = async (req, res) => {
   }
 };
 
-export const handleDeepgramTokenGeneration = async (req, res) => {
-  try {
-    const { lectureId } = req.query || {};
-    if (!lectureId) {
-      return res.status(400).json({
-        success: false,
-        message: "Missing parameter query context. lectureId is required.",
-      });
-    }
-
-    if (!req.user || !req.user.uid) {
-      return res.status(401).json({
-        success: false,
-        message: "Authentication tracking profiles failed validation checks.",
-      });
-    }
-
-    const lectureCheck = await getLecture(lectureId);
-    if (!lectureCheck) {
-      return res.status(404).json({
-        success: false,
-        message: "Target live classroom session cannot be identified.",
-      });
-    }
-    // Only the host and enrolled students may spend transcription credits.
-    const uid = req.user.uid || req.user.id;
-    let isParticipant = lectureCheck.hostId === uid;
-    if (!isParticipant && lectureCheck.courseId) {
-      const courseSnap = await Course.where(
-        "courseId",
-        "==",
-        lectureCheck.courseId,
-      )
-        .limit(1)
-        .get();
-      const course = courseSnap.empty ? null : courseSnap.docs[0].data();
-      isParticipant =
-        !!course &&
-        ((course.studentsEnrolled || []).includes(uid) ||
-          (course.lecturerIds || []).includes(uid));
-    }
-    if (!isParticipant) {
-      return res.status(403).json({
-        success: false,
-        message: "You are not a participant in this live session.",
-      });
-    }
-
-    const token = await generateDeepgramToken();
-    return res.status(200).json({ success: true, token });
-  } catch (error) {
-    console.error("[DEEPGRAM_KEY_BROKER_CRITICAL_ERROR]", error.message);
-    if (!res.headersSent) {
-      return res.status(500).json({
-        success: false,
-        message:
-          "Internal framework allocation error initializing transcription keys.",
-      });
-    }
-  }
-};
 export const registerLecturerMediaControlHandlers = (io, socket) => {
   socket.on("toggle_lecturer_camera", async (payload) => {
     const startTime = Date.now();
