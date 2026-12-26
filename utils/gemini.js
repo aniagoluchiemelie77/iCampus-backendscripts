@@ -18,8 +18,6 @@ export const geminiModels = () => {
       "gemini-3-flash-preview",
       "gemini-2.5-flash",
       "gemini-2.5-flash-lite",
-      "gemini-2.0-flash-lite",
-      "gemini-2.0-flash",
     ]),
   ];
 };
@@ -36,8 +34,6 @@ export const geminiChatModels = () => {
     ...new Set([
       ...(configured || []),
       "gemini-2.5-flash-lite",
-      "gemini-2.0-flash-lite",
-      "gemini-2.0-flash",
       "gemini-2.5-flash",
       geminiModel(),
     ]),
@@ -53,8 +49,6 @@ export const geminiCriticalModels = () => {
     ...new Set([
       ...(configured || []),
       "gemini-2.5-flash-lite",
-      "gemini-2.0-flash-lite",
-      "gemini-2.0-flash",
       "gemini-2.5-flash",
       geminiModel(),
     ]),
