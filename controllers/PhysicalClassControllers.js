@@ -10,6 +10,7 @@ import {
   isFreshBeaconCode,
   verifyIdentityProof,
 } from "../utils/attendanceSecurity.js";
+import { calculateHaversineDistance } from "../utils/distanceCalHelper.js";
 
 const activeSessions = new Map();
 
@@ -94,7 +95,7 @@ export const registerAttendanceHandlers = (io, socket) => {
     const action = "physicalClassAttendanceScanner";
 
     try {
-      const { lectureId, beaconVersion } = payload || {};
+      const { lectureId, beaconVersion, lecturerLocation } = payload || {};
       // Who is asking comes from the authenticated socket, not the payload.
       const lecturerId = socket.data?.user?.uid;
       if (!lectureId || !lecturerId) {
@@ -136,11 +137,21 @@ export const registerAttendanceHandlers = (io, socket) => {
       if (Number(beaconVersion) >= 2) {
         const existing = wasAlreadyOpen ? (await sessionRef.get()).data() : null;
         const secret = existing?.secret || createBeaconSecret();
+        const validLecturerLocation =
+          Number.isFinite(Number(lecturerLocation?.lat)) &&
+          Number.isFinite(Number(lecturerLocation?.lng))
+            ? {
+                lat: Number(lecturerLocation.lat),
+                lng: Number(lecturerLocation.lng),
+                accuracy: Number(lecturerLocation.accuracy) || null,
+              }
+            : existing?.lecturerLocation || null;
         await sessionRef.set({
           lectureId: String(lectureId),
           lecturerId,
           secret,
           windowSeconds: BEACON_WINDOW_SECONDS,
+          lecturerLocation: validLecturerLocation,
           startedAt,
         });
         // Only to this socket: the secret must never reach students.
@@ -327,7 +338,7 @@ export const registerAttendanceHandlers = (io, socket) => {
     const action = "physicalClassStudentAttendenceConfirmer";
 
     try {
-      const { lectureId, identityProof, beaconCodes } = payload || {};
+      const { lectureId, identityProof, beaconCodes, studentLocation } = payload || {};
       // The student is whoever is signed in on this socket; a studentId in
       // the payload used to let anyone mark anyone present.
       const studentId = socket.data?.user?.uid;
@@ -416,6 +427,43 @@ export const registerAttendanceHandlers = (io, socket) => {
           "We couldn't confirm you're in the lecture room. Stay near your lecturer and try again.",
         );
       }
+      const lecturerLocation = session?.lecturerLocation;
+      let locationVerified = null;
+      let locationDistanceMeters = null;
+      if (
+        Number.isFinite(Number(lecturerLocation?.lat)) &&
+        Number.isFinite(Number(lecturerLocation?.lng)) &&
+        Number.isFinite(Number(studentLocation?.lat)) &&
+        Number.isFinite(Number(studentLocation?.lng))
+      ) {
+        const distanceKm = calculateHaversineDistance(
+          Number(lecturerLocation.lat),
+          Number(lecturerLocation.lng),
+          Number(studentLocation.lat),
+          Number(studentLocation.lng),
+          "km",
+        );
+        locationDistanceMeters =
+          distanceKm == null ? null : Math.round(distanceKm * 1000);
+        const configuredRadius = Number(
+          process.env.ATTENDANCE_LOCATION_RADIUS_METERS,
+        );
+        const radiusMeters =
+          Number.isFinite(configuredRadius) && configuredRadius > 0
+            ? configuredRadius
+            : 500;
+        const combinedAccuracy =
+          (Number(lecturerLocation.accuracy) || 0) +
+          (Number(studentLocation.accuracy) || 0);
+        locationVerified =
+          locationDistanceMeters != null &&
+          locationDistanceMeters <= radiusMeters + combinedAccuracy;
+        if (!locationVerified) {
+          return reject(
+            "You appear to be outside the lecture area. Move closer to the lecturer and try again.",
+          );
+        }
+      }
 
       if (!student) {
         setImmediate(() => {
@@ -446,6 +494,8 @@ export const registerAttendanceHandlers = (io, socket) => {
         identityMethod: proof?.method || "none",
         liveness: proof?.liveness || null,
         beaconVerified,
+        locationVerified,
+        locationDistanceMeters,
       };
       await Attendance.doc(attendanceId).set(attendanceRecord);
       const attendanceRoomId = `lecture_attendance_${lectureId}`;
