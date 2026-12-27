@@ -1,5 +1,10 @@
 import path from "path";
 import { storage, db } from "../config/firebaseAdmin.js";
+import {
+  blobExists,
+  isTrustedMediaUrl,
+  uploadBufferToBlob,
+} from "../utils/blobStorage.js";
 import { issueIdentityProof } from "../utils/attendanceSecurity.js";
 import { assessProctoring } from "../utils/assessmentProctoring.js";
 import {
@@ -816,20 +821,18 @@ export const fetchLectureAttendanceReport = async (req, res) => {
 
     const lectureDocRef = lectureQuery.docs[0].ref;
     const lecture = lectureQuery.docs[0].data();
-    const bucket = storage.bucket();
     const filePath = `attendance/${lecture.courseId}/Report-${lectureId}.pdf`;
-    const file = bucket.file(filePath);
 
-    const [courseQuery, [exists]] = await Promise.all([
+    const [courseQuery, cachedPdf] = await Promise.all([
       Course.where("courseId", "==", lecture.courseId).limit(1).get(),
-      file.exists(),
+      blobExists(filePath),
     ]);
 
     const course = !courseQuery.empty ? courseQuery.docs[0].data() : null;
-    let firebaseUrl = "";
+    let pdfUrl = "";
 
-    if (exists) {
-      firebaseUrl = `https://storage.googleapis.com/${bucket.name}/${file.name}`;
+    if (cachedPdf.exists && cachedPdf.url) {
+      pdfUrl = cachedPdf.url;
     } else {
       const attendanceQuery = await Attendance.where(
         "lectureId",
@@ -876,14 +879,16 @@ export const fetchLectureAttendanceReport = async (req, res) => {
         exceptions,
       });
 
-      await file.save(pdfBuffer, {
-        metadata: { contentType: "application/pdf" },
-        public: true,
+      const uploaded = await uploadBufferToBlob({
+        storagePath: filePath,
+        buffer: pdfBuffer,
+        contentType: "application/pdf",
+        unique: false,
       });
 
-      firebaseUrl = `https://storage.googleapis.com/${bucket.name}/${file.name}`;
+      pdfUrl = uploaded.url;
       await lectureDocRef.update({
-        pdfUrl: firebaseUrl,
+        pdfUrl,
         updatedAt: new Date(),
       });
     }
@@ -895,7 +900,7 @@ export const fetchLectureAttendanceReport = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Attendance sheet compiled successfully!",
-      pdfUrl: firebaseUrl,
+      pdfUrl,
     });
   } catch (error) {
     console.error("Backend PDF Engine Error:", error.message);
@@ -1385,22 +1390,8 @@ const inferIsCancelled = (submission) => {
   );
 };
 
-const isSafeStorageVideoUrl = (url) => {
-  if (typeof url !== "string" || !url.trim()) return null;
-  try {
-    const parsed = new URL(url.trim());
-    if (
-      parsed.protocol === "https:" &&
-      (parsed.hostname === "storage.googleapis.com" ||
-        parsed.hostname.endsWith(".storage.googleapis.com"))
-    ) {
-      return parsed.toString();
-    }
-  } catch {
-    return null;
-  }
-  return null;
-};
+const isSafeStorageVideoUrl = (url) =>
+  isTrustedMediaUrl(url) ? String(url).trim() : null;
 
 const buildAssessmentReportData = async (test, testId) => {
   const [courseQuery, submissionsSnapshot, enrolledStudentsQuery] =
@@ -1526,28 +1517,30 @@ export const getAssessmentReport = async (req, res) => {
         .json({ error: "Analysis is only available after the due date." });
     }
 
-    const bucket = storage.bucket();
     const filePath = `assessments/${test.courseId}/Analysis-${testId}-v2.pdf`;
-    const file = bucket.file(filePath);
-    const [exists] = await file.exists();
+    const [cachedPdf, reportData] = await Promise.all([
+      blobExists(filePath),
+      buildAssessmentReportData(test, testId),
+    ]);
 
-    const reportData = await buildAssessmentReportData(test, testId);
-
-    if (!exists || forceRefresh) {
+    let downloadUrl = cachedPdf.url;
+    if (!cachedPdf.exists || !downloadUrl || forceRefresh) {
       const pdfBuffer = await generateTestAnalysisPDF(reportData);
-      await file.save(pdfBuffer, {
-        metadata: { contentType: "application/pdf" },
-        public: true,
+      const uploaded = await uploadBufferToBlob({
+        storagePath: filePath,
+        buffer: pdfBuffer,
+        contentType: "application/pdf",
+        unique: false,
       });
+      downloadUrl = uploaded.url;
     }
 
-    const firebaseUrl = `https://storage.googleapis.com/${bucket.name}/${file.name}`;
     setImmediate(() =>
       logControllerPerformance(controllerName, action, startTime, "success"),
     );
     return res.status(200).json({
       success: true,
-      downloadUrl: firebaseUrl,
+      downloadUrl,
       assessmentAnalytics: reportData,
     });
   } catch (error) {
@@ -1598,14 +1591,18 @@ export const uploadAssessmentProctoringVideo = async (req, res) => {
           ? "video/quicktime"
           : "video/mp4";
 
-    const bucket = storage.bucket();
-    const filePath = `assessments/${safeCourse}/proctoring/${safeTest}/${safeUser}-${Date.now()}${ext}`;
-    const file = bucket.file(filePath);
-    await file.save(req.file.buffer, {
-      metadata: { contentType },
-      public: true,
+    const uploaded = await uploadBufferToBlob({
+      storagePath: `assessments/${safeCourse}/proctoring/${safeTest}/${safeUser}-${Date.now()}${ext}`,
+      buffer: req.file.buffer,
+      contentType,
+      unique: false,
+      metadata: {
+        owner: safeUser,
+        testid: safeTest,
+        courseid: safeCourse,
+      },
     });
-    const videoUrl = `https://storage.googleapis.com/${bucket.name}/${file.name}`;
+    const videoUrl = uploaded.url;
     setImmediate(() =>
       logControllerPerformance(controllerName, action, startTime, "success"),
     );

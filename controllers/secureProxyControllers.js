@@ -9,6 +9,7 @@ import {
   GEMINI_BUSY_MESSAGE,
 } from "../utils/gemini.js";
 import { ASSESSMENT_EXTRACTION_PROMPT } from "../utils/aiPrompts.js";
+import { uploadBufferToBlob } from "../utils/blobStorage.js";
 
 /**
  * Calls that used to run in the mobile app / admin portal with private keys
@@ -28,6 +29,8 @@ const UPLOAD_FOLDERS = new Set([
   "review-attachments",
   "product-thumbnails",
   "chat-attachments",
+  "digital-products",
+  "assessments",
 ]);
 // Posts go to posts/<uid>; only the signed-in user's own folder.
 const isAllowedFolder = (folder, uid) =>
@@ -43,6 +46,69 @@ const signCloudinaryParams = (params, apiSecret) => {
     .map((key) => `${key}=${params[key]}`)
     .join("&");
   return crypto.createHash("sha1").update(toSign + apiSecret).digest("hex");
+};
+
+const ALLOWED_MEDIA_MIME =
+  /^(image\/(jpeg|jpg|png|webp|heic|heif|gif)|video\/(mp4|quicktime|webm|x-m4v|3gpp)|application\/(pdf|zip|msword|vnd\.openxmlformats-officedocument\.(wordprocessingml\.document|presentationml\.presentation|spreadsheetml\.sheet)|vnd\.ms-(powerpoint|excel))|text\/(plain|csv))$/i;
+
+/**
+ * Universal authenticated upload endpoint backed by Upstash Blob.
+ * Accepts images, documents, and videos in one place (up to 50 MB).
+ * Anonymous signup profile photo uploads are restricted to image/* in "uploads".
+ */
+export const uploadMediaToBlob = async (req, res) => {
+  try {
+    const file = req.file;
+    if (!file) {
+      return res.status(400).json({ error: "No file provided for upload." });
+    }
+    const { folder = "uploads", resourceType = "auto" } = req.body || {};
+    const uid = req.user?.uid;
+    const mime = String(file.mimetype || "application/octet-stream").toLowerCase();
+
+    if (!uid) {
+      if (folder !== "uploads" || !mime.startsWith("image/")) {
+        return res.status(401).json({ error: "Sign in to upload files." });
+      }
+    }
+    if (!isAllowedFolder(folder, uid)) {
+      return res.status(400).json({ error: "Uploads to this folder are not allowed." });
+    }
+    if (!ALLOWED_MEDIA_MIME.test(mime)) {
+      return res.status(415).json({ error: `Unsupported file type: ${mime}` });
+    }
+    if (resourceType === "image" && !mime.startsWith("image/")) {
+      return res.status(415).json({ error: "Only image files are allowed for this upload." });
+    }
+    if (resourceType === "video" && !mime.startsWith("video/")) {
+      return res.status(415).json({ error: "Only video files are allowed for this upload." });
+    }
+
+    const uploaded = await uploadBufferToBlob({
+      folder,
+      originalName: file.originalname || "media",
+      buffer: file.buffer,
+      contentType: mime,
+      unique: true,
+      metadata: uid ? { owner: String(uid).replace(/[^a-zA-Z0-9_-]/g, "_") } : undefined,
+    });
+
+    return res.status(200).json({
+      success: true,
+      url: uploaded.url,
+      secure_url: uploaded.url,
+      path: uploaded.path,
+      size: uploaded.size,
+      contentType: uploaded.contentType,
+    });
+  } catch (error) {
+    console.error("Upstash Blob Upload Error:", error?.message || error);
+    return res.status(500).json({
+      error: error?.message?.includes("must be public")
+        ? error.message
+        : "Could not upload media. Please try again.",
+    });
+  }
 };
 
 export const createCloudinaryUploadSignature = (req, res) => {

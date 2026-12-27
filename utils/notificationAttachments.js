@@ -1,18 +1,9 @@
 // Image attachments on admin-sent notifications (memos are usually photos or
-// scans). The portal uploads the files to Cloudinary first and sends their
-// URLs; only https URLs on our own media hosts are accepted, so a notification
-// can never point users at an arbitrary site.
-const MEDIA_HOSTS = ["res.cloudinary.com", "firebasestorage.googleapis.com", "storage.googleapis.com"];
-export const MAX_ATTACHMENTS = 4;
+// scans). Accepts HTTPS URLs on our trusted media hosts (Upstash Blob and
+// legacy Cloudinary / Firebase Storage URLs).
+import { isTrustedMediaUrl } from "./blobStorage.js";
 
-const allowedUrl = (value) => {
-  try {
-    const url = new URL(String(value));
-    return url.protocol === "https:" && MEDIA_HOSTS.includes(url.hostname);
-  } catch {
-    return false;
-  }
-};
+export const MAX_ATTACHMENTS = 4;
 
 /**
  * Normalises `[{ url, type, fileName }]` from a request body.
@@ -24,7 +15,7 @@ export const parseAttachments = (input) => {
   if (input.length > MAX_ATTACHMENTS) return { error: `Attach at most ${MAX_ATTACHMENTS} files.` };
   const attachments = [];
   for (const item of input) {
-    if (!allowedUrl(item?.url)) return { error: "An attachment was not uploaded correctly. Remove it and try again." };
+    if (!isTrustedMediaUrl(item?.url)) return { error: "An attachment was not uploaded correctly. Remove it and try again." };
     const type = item.type === "file" ? "file" : "image";
     attachments.push({
       url: String(item.url),

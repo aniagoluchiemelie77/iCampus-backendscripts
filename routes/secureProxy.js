@@ -4,6 +4,7 @@ import multer from "multer";
 import { protect } from "../middleware/auth.js";
 import {
   createCloudinaryUploadSignature,
+  uploadMediaToBlob,
   createFirebaseCustomToken,
   exchangeGithubCode,
   extractAssessmentQuestions,
@@ -61,6 +62,29 @@ const anonymousUploadLimiter = rateLimit({
   message: { error: "Too many uploads. Try again in a few minutes." },
 });
 
+// Universal media upload (images, documents, videos) stored in Upstash Blob.
+const UNIVERSAL_MEDIA_UPLOAD = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 50 * 1024 * 1024, files: 1 },
+});
+const handleUniversalUpload = (req, res, next) => {
+  UNIVERSAL_MEDIA_UPLOAD.single("file")(req, res, (err) => {
+    if (!err) return next();
+    const message =
+      err.code === "LIMIT_FILE_SIZE"
+        ? "File exceeds the 50 MB upload limit."
+        : err.message || "Invalid file upload.";
+    return res.status(400).json({ error: message });
+  });
+};
+
+router.post(
+  "/uploads/blob",
+  protectIfToken,
+  perUser(60 * 1000, 30),
+  handleUniversalUpload,
+  uploadMediaToBlob,
+);
 router.post(
   "/uploads/cloudinary-signature",
   protectIfToken,
