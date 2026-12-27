@@ -71,6 +71,46 @@ export async function refundFlwTransaction(transactionId, amount) {
   });
 }
 
+/**
+ * Creates a Flutterwave Standard hosted checkout link using the server's
+ * secret key. Returns the hosted URL where the customer enters card,
+ * bank transfer, or USSD details (OTP / 3-D Secure happen there too).
+ */
+export async function createFlwCheckoutLink({
+  txRef,
+  amount,
+  currency,
+  customer,
+  title,
+  redirectUrl = process.env.FLW_REDIRECT_URL || "https://flutterwave.com/rn-redirect",
+  paymentOptions = "card,banktransfer,ussd",
+}) {
+  const { ok, data } = await flwRequest("/payments", {
+    method: "POST",
+    body: {
+      tx_ref: txRef,
+      amount,
+      currency,
+      redirect_url: redirectUrl,
+      customer,
+      payment_options: paymentOptions,
+      customizations: {
+        title: "iCampus",
+        description: title,
+      },
+    },
+  });
+  const link = data?.data?.link;
+  if (!ok || data?.status !== "success" || !link) {
+    throw new PaymentError(
+      data?.message || "Could not start Flutterwave checkout. Please try again.",
+      502,
+      "FLW_CHECKOUT_INIT_FAILED",
+    );
+  }
+  return link;
+}
+
 /** Constant-time comparison of the `verif-hash` header with FLW_WEBHOOK_HASH. */
 export function isValidWebhookSignature(signature) {
   const secretHash = process.env.FLW_WEBHOOK_HASH;

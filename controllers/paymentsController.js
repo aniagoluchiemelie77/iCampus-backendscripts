@@ -33,6 +33,7 @@ import {
 import {
   PaymentError,
   flwRequest,
+  createFlwCheckoutLink,
   verifyFlwTransaction,
   refundFlwTransaction,
   roundMoney,
@@ -327,6 +328,27 @@ export const createPaymentIntent = async (req, res) => {
     const txRef = `ICP-${purpose.slice(0, 3).toUpperCase()}-${Date.now()}-${crypto
       .randomBytes(4)
       .toString("hex")}`;
+    const phone =
+      payload?.shippingContact?.phone ||
+      user.phoneNumbers?.[0]?.number ||
+      undefined;
+    const customer = {
+      email: user.email,
+      name:
+        `${user.firstname || ""} ${user.lastname || ""}`.trim() ||
+        user.organizationName ||
+        "iCampus user",
+      ...(phone ? { phonenumber: String(phone).trim() } : {}),
+    };
+
+    const checkoutUrl = await createFlwCheckoutLink({
+      txRef,
+      amount,
+      currency,
+      customer,
+      title,
+    });
+
     const now = new Date();
     await PaymentIntents.doc(txRef).set({
       txRef,
@@ -336,6 +358,7 @@ export const createPaymentIntent = async (req, res) => {
       currency,
       title,
       payload,
+      checkoutUrl,
       status: "pending",
       createdAt: now,
       updatedAt: now,
@@ -347,13 +370,8 @@ export const createPaymentIntent = async (req, res) => {
       amount,
       currency,
       title,
-      customer: {
-        email: user.email,
-        name:
-          `${user.firstname || ""} ${user.lastname || ""}`.trim() ||
-          user.organizationName ||
-          "iCampus user",
-      },
+      checkoutUrl,
+      customer,
       ...(purpose === "checkout"
         ? { subtotal: payload.subtotal, delivery: payload.delivery }
         : {}),

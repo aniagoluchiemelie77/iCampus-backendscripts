@@ -1,3 +1,4 @@
+import path from "path";
 import { storage, db } from "../config/firebaseAdmin.js";
 import { issueIdentityProof } from "../utils/attendanceSecurity.js";
 import { assessProctoring } from "../utils/assessmentProctoring.js";
@@ -1368,6 +1369,122 @@ export const deleteCourseAssignment = async (req, res) => {
     return res.status(500).json({ message: error.message });
   }
 };
+const inferIsCancelled = (submission) => {
+  if (!submission) return false;
+  if (submission.isCancelled === true || submission.status === "cancelled") {
+    return true;
+  }
+  if (submission.verificationStatus === "Impersonation_Detected") {
+    return true;
+  }
+  return (
+    submission.isFlagged === true &&
+    Number(submission.score) === 0 &&
+    (submission.verificationStatus === "Skipped_No_Avatar" ||
+      submission.verificationStatus === "Unverified_Camera_Failure")
+  );
+};
+
+const isSafeStorageVideoUrl = (url) => {
+  if (typeof url !== "string" || !url.trim()) return null;
+  try {
+    const parsed = new URL(url.trim());
+    if (
+      parsed.protocol === "https:" &&
+      (parsed.hostname === "storage.googleapis.com" ||
+        parsed.hostname.endsWith(".storage.googleapis.com"))
+    ) {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+};
+
+const buildAssessmentReportData = async (test, testId) => {
+  const [courseQuery, submissionsSnapshot, enrolledStudentsQuery] =
+    await Promise.all([
+      Course.where("courseId", "==", test.courseId).limit(1).get(),
+      TestSubmission.where("testId", "==", testId).get(),
+      User.where("enrolledCourses", "array-contains", test.courseId).get(),
+    ]);
+
+  const course = courseQuery.empty ? null : courseQuery.docs[0].data();
+
+  const submissions = [];
+  submissionsSnapshot.forEach((doc) => {
+    const data = doc.data();
+    const isCancelled = inferIsCancelled(data);
+    submissions.push({
+      id: data.id || doc.id,
+      ...data,
+      isCancelled,
+      proctoringVideoUrl:
+        data.proctoringVideoUrl || data.proctoringData?.proctoringVideoUrl || null,
+    });
+  });
+
+  const enrolledStudents = [];
+  enrolledStudentsQuery.forEach((doc) => enrolledStudents.push(doc.data()));
+
+  const submittedIds = new Set(submissions.map((s) => s.studentId));
+  const absentees = enrolledStudents
+    .filter((student) => !submittedIds.has(student.uid))
+    .map((student) => ({
+      uid: student.uid,
+      matricNumber: student.matricNumber || "N/A",
+      studentName:
+        (student.firstname && student.lastname
+          ? `${student.firstname} ${student.lastname}`
+          : null) ||
+        student.name ||
+        "Unknown Student",
+    }));
+
+  const flaggedSubmissions = submissions.filter(
+    (s) =>
+      s.isFlagged === true ||
+      s.isCancelled === true ||
+      (s.verificationStatus && s.verificationStatus !== "Verified"),
+  );
+  const cancelledSubmissions = flaggedSubmissions.filter((s) => s.isCancelled);
+
+  const passMark = (Number(test.totalMarks) || 0) / 2;
+  const sortedSubmissions = [...submissions].sort(
+    (a, b) => (Number(b.score) || 0) - (Number(a.score) || 0),
+  );
+  const topPerformers = sortedSubmissions.slice(0, 3);
+  const passedCount = submissions.filter(
+    (s) => !s.isCancelled && (Number(s.score) || 0) >= passMark,
+  ).length;
+  const failedCount = Math.max(0, submissions.length - passedCount);
+  const passRate =
+    submissions.length > 0
+      ? ((passedCount / submissions.length) * 100).toFixed(1)
+      : "0";
+
+  return {
+    course,
+    test,
+    submissions,
+    absentees,
+    flaggedSubmissions,
+    cancelledSubmissions,
+    analytics: {
+      totalEnrolled: enrolledStudents.length,
+      submittedCount: submissions.length,
+      missedCount: absentees.length,
+      flaggedCount: flaggedSubmissions.length,
+      cancelledCount: cancelledSubmissions.length,
+      topPerformers,
+      passedCount,
+      failedCount,
+      passRate,
+    },
+  };
+};
+
 export const getAssessmentReport = async (req, res) => {
   const startTime = Date.now();
   const controllerName = "getAssessmentReportController";
@@ -1377,6 +1494,7 @@ export const getAssessmentReport = async (req, res) => {
     if (!token) return res.status(401).json({ error: "Unauthorized" });
 
     const { testId } = req.params;
+    const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
     const testQuery = await Assessment.where("id", "==", testId).limit(1).get();
     if (testQuery.empty) {
       setImmediate(() =>
@@ -1409,80 +1527,26 @@ export const getAssessmentReport = async (req, res) => {
     }
 
     const bucket = storage.bucket();
-    const filePath = `assessments/${test.courseId}/Analysis-${testId}.pdf`;
+    const filePath = `assessments/${test.courseId}/Analysis-${testId}-v2.pdf`;
     const file = bucket.file(filePath);
     const [exists] = await file.exists();
 
-    if (exists) {
-      const firebaseUrl = `https://storage.googleapis.com/${bucket.name}/${file.name}`;
-      setImmediate(() =>
-        logControllerPerformance(controllerName, action, startTime, "success"),
-      );
-      return res.status(200).json({ success: true, downloadUrl: firebaseUrl });
+    const reportData = await buildAssessmentReportData(test, testId);
+
+    if (!exists || forceRefresh) {
+      const pdfBuffer = await generateTestAnalysisPDF(reportData);
+      await file.save(pdfBuffer, {
+        metadata: { contentType: "application/pdf" },
+        public: true,
+      });
     }
-
-    // Execute independent reads in parallel
-    const [courseQuery, submissionsSnapshot, enrolledStudentsQuery] =
-      await Promise.all([
-        Course.where("courseId", "==", test.courseId).limit(1).get(),
-        TestSubmission.where("testId", "==", testId).get(),
-        User.where("enrolledCourses", "array-contains", test.courseId).get(),
-      ]);
-
-    const course = courseQuery.empty ? null : courseQuery.docs[0].data();
-
-    const submissions = [];
-    submissionsSnapshot.forEach((doc) => submissions.push(doc.data()));
-
-    const enrolledStudents = [];
-    enrolledStudentsQuery.forEach((doc) => enrolledStudents.push(doc.data()));
-
-    const submittedIds = new Set(submissions.map((s) => s.studentId));
-    const absentees = enrolledStudents
-      .filter((student) => !submittedIds.has(student.uid))
-      .map((student) => ({
-        matricNumber: student.matricNumber || "N/A",
-        studentName:
-          (student.firstname && student.lastname
-            ? `${student.firstname} ${student.lastname}`
-            : null) ||
-          student.name ||
-          "Unknown Student",
-      }));
-
-    const passMark = test.totalMarks / 2;
-    const sortedSubmissions = [...submissions].sort(
-      (a, b) => b.score - a.score,
-    );
-    const topPerformers = sortedSubmissions.slice(0, 3);
-    const passedCount = submissions.filter((s) => s.score >= passMark).length;
-    const failedCount = submissions.length - passedCount;
-    const passRate =
-      submissions.length > 0
-        ? ((passedCount / submissions.length) * 100).toFixed(1)
-        : 0;
-
-    const reportData = {
-      course,
-      test,
-      submissions,
-      absentees,
-      analytics: { topPerformers, passedCount, failedCount, passRate },
-    };
-
-    const pdfBuffer = await generateTestAnalysisPDF(reportData);
-
-    // Save file in background / async pipeline while keeping the client response snappy
-    await file.save(pdfBuffer, {
-      metadata: { contentType: "application/pdf" },
-      public: true,
-    });
 
     const firebaseUrl = `https://storage.googleapis.com/${bucket.name}/${file.name}`;
     setImmediate(() =>
       logControllerPerformance(controllerName, action, startTime, "success"),
     );
     return res.status(200).json({
+      success: true,
       downloadUrl: firebaseUrl,
       assessmentAnalytics: reportData,
     });
@@ -1499,6 +1563,70 @@ export const getAssessmentReport = async (req, res) => {
     );
     return res.status(500).json({
       error: "Error generating or processing assessment analysis report",
+    });
+  }
+};
+
+export const uploadAssessmentProctoringVideo = async (req, res) => {
+  const startTime = Date.now();
+  const controllerName = "uploadAssessmentProctoringVideoController";
+  const action = "uploadAssessmentProctoringVideo";
+  try {
+    const currentUserId = req.user?.uid || req.user?.id;
+    const { testId, courseId } = req.body || {};
+    if (!currentUserId || !req.file) {
+      return res.status(400).json({
+        success: false,
+        message: "A proctoring video file is required.",
+      });
+    }
+    const safeCourse = String(courseId || "general").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const safeTest = String(testId || "unknown").replace(/[^a-zA-Z0-9_-]/g, "_");
+    const safeUser = String(currentUserId).replace(/[^a-zA-Z0-9_-]/g, "_");
+    const originalExt = path.extname(req.file.originalname || "").toLowerCase();
+    const ext = [".mp4", ".mov", ".webm"].includes(originalExt)
+      ? originalExt
+      : req.file.mimetype === "video/webm"
+        ? ".webm"
+        : req.file.mimetype === "video/quicktime"
+          ? ".mov"
+          : ".mp4";
+    const contentType =
+      ext === ".webm"
+        ? "video/webm"
+        : ext === ".mov"
+          ? "video/quicktime"
+          : "video/mp4";
+
+    const bucket = storage.bucket();
+    const filePath = `assessments/${safeCourse}/proctoring/${safeTest}/${safeUser}-${Date.now()}${ext}`;
+    const file = bucket.file(filePath);
+    await file.save(req.file.buffer, {
+      metadata: { contentType },
+      public: true,
+    });
+    const videoUrl = `https://storage.googleapis.com/${bucket.name}/${file.name}`;
+    setImmediate(() =>
+      logControllerPerformance(controllerName, action, startTime, "success"),
+    );
+    return res.status(200).json({
+      success: true,
+      videoUrl,
+    });
+  } catch (error) {
+    console.error("Proctoring Video Upload Error:", error.message);
+    setImmediate(() =>
+      logControllerPerformance(
+        controllerName,
+        action,
+        startTime,
+        "error",
+        error.message,
+      ),
+    );
+    return res.status(500).json({
+      success: false,
+      message: "Could not upload proctoring video.",
     });
   }
 };
@@ -1628,6 +1756,13 @@ export const submitAssessment = async (req, res) => {
       const matricNumber = studentUser?.matricNumber || "N/A";
       const customSubmissionId = generateSubmissionId(testId, matricNumber);
 
+      const proctoringVideoUrl = isSafeStorageVideoUrl(
+        proctoringData?.proctoringVideoUrl,
+      );
+      const cancellationReason = identityBlocked
+        ? flagReasons.join("; ") || "Biometric or proctoring verification failed."
+        : null;
+
       const newSubmissionData = {
         id: customSubmissionId,
         verificationStatus,
@@ -1636,7 +1771,9 @@ export const submitAssessment = async (req, res) => {
         testId,
         studentName: String(req.body.studentName || "").slice(0, 200),
         matricNumber,
-        status: "submitted",
+        status: identityBlocked ? "cancelled" : "submitted",
+        isCancelled: identityBlocked,
+        cancellationReason,
         submittedAt: new Date(),
         startTime: req.body.startTime || null,
         answers: grading.gradedAnswers,
@@ -1645,9 +1782,11 @@ export const submitAssessment = async (req, res) => {
         isFlagged: isFlagged,
         flagReasons,
         score: identityBlocked ? 0 : grading.score,
+        proctoringVideoUrl,
         proctoringData: {
           deviceId: proctoringData?.deviceId || "Unknown",
           entrySelfieUrl: rawSelfieStatus,
+          liveness: proctoringData?.liveness || null,
           tabSwitchCount,
           totalStrikes,
           // Metadata only (no images); capped to keep documents small.
@@ -1656,6 +1795,7 @@ export const submitAssessment = async (req, res) => {
           identityMismatches,
           multipleFaceCount,
           lookAwayCount,
+          proctoringVideoUrl,
         },
         createdAt: new Date(),
       };
@@ -1682,6 +1822,9 @@ export const submitAssessment = async (req, res) => {
         success: true,
         identityBlocked,
         isFlagged,
+        flagReasons,
+        verificationStatus,
+        proctoringVideoUrl,
         customSubmissionId,
         test,
       };
@@ -1715,6 +1858,9 @@ export const submitAssessment = async (req, res) => {
     const {
       identityBlocked,
       isFlagged,
+      flagReasons,
+      verificationStatus,
+      proctoringVideoUrl,
       customSubmissionId,
       test,
     } = result;
@@ -1727,15 +1873,23 @@ export const submitAssessment = async (req, res) => {
     res.status(200).json({
       success: !identityBlocked,
       message: identityBlocked
-        ? "Submission rejected due to high-risk validation failure."
+        ? `Submission cancelled: ${flagReasons.join("; ") || "proctoring verification failed."}`
         : "Test submitted and graded successfully.",
       submissionId: customSubmissionId,
       flagged: isFlagged,
+      isCancelled: identityBlocked,
+      flagReasons,
+      verificationStatus,
+      proctoringVideoUrl,
       result: {
         score: identityBlocked ? 0 : grading.score,
         total: grading.total,
         correct: identityBlocked ? 0 : grading.correct,
         answersRevealed: revealAnswers,
+        flagReasons,
+        isCancelled: identityBlocked,
+        verificationStatus,
+        proctoringVideoUrl,
         answers: grading.gradedAnswers.map(
           ({ correctAnswer, aiScore, ...a }) =>
             revealAnswers ? { ...a, correctAnswer } : a,
@@ -1753,10 +1907,10 @@ export const submitAssessment = async (req, res) => {
           category: "academic",
           actionType: identityBlocked ? "TEST_FRAUD_BLOCKED" : "TEST_SUBMITTED",
           title: identityBlocked
-            ? "Submission Flagged!"
+            ? "Submission Cancelled!"
             : "Assessment Submitted!",
           message: identityBlocked
-            ? `Your submission for "${test?.title || "the assessment"}" failed biometric verification. System security response logs have been populated.`
+            ? `Your submission for "${test?.title || "the assessment"}" was cancelled. Reason(s): ${flagReasons.join("; ") || "proctoring verification failed"}.`
             : `Your submission for "${test?.title || "the assessment"}" has been received successfully.`,
           payload: {
             userName: req.user?.firstname,
